@@ -284,8 +284,13 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         val step = currentSteps[stepIdx]
         val engine = tts ?: return
 
-        engine.language = step.locale
-        engine.setSpeechRate(if (step.locale == Locale.US) speechRate else 1.0f)
+        if (step.locale == Locale.US) {
+            TtsVoiceHelper.applyEnglishVoice(engine, TtsVoiceHelper.getSavedPreset(this))
+            engine.setSpeechRate(speechRate)
+        } else {
+            TtsVoiceHelper.applyKoreanVoice(engine)
+            engine.setSpeechRate(1.0f)
+        }
 
         val uttId = "${token}_${stepIdx}"
         val res = engine.speak(step.text, TextToSpeech.QUEUE_FLUSH, null, uttId)

@@ -234,18 +234,18 @@
   .col-ko { font-size: 14px; font-weight: 400; color: #ffffff; }
 
   /* 크게 보기 모드 */
-  body.large-view .word-item { contain-intrinsic-size: 52px; }
+  body.large-view .word-item { contain-intrinsic-size: 46px; }
   body.large-view .word-row {
-    grid-template-columns: 52px 1fr 1fr 28px;
-    padding: 10px 4px 10px 8px;
+    grid-template-columns: 50px 1fr 1fr 27px;
+    padding: 8px 4px 8px 8px;
     gap: 6px;
-    min-height: 48px;
+    min-height: 44px;
   }
-  body.large-view .row-num { font-size: 12.5px; min-width: 26px; }
-  body.large-view .star-ico { font-size: 16px; }
-  body.large-view .col-cell { line-height: 1.34; padding: 2px 4px; }
-  body.large-view .col-en { font-size: 18px; font-weight: 600; color: #ffffff; }
-  body.large-view .col-ko { font-size: 16.5px; font-weight: 500; color: #ffffff; }
+  body.large-view .row-num { font-size: 12px; min-width: 25px; }
+  body.large-view .star-ico { font-size: 15px; }
+  body.large-view .col-cell { line-height: 1.31; padding: 2px 4px; }
+  body.large-view .col-en { font-size: 16.5px; font-weight: 600; color: #ffffff; }
+  body.large-view .col-ko { font-size: 15px; font-weight: 500; color: #ffffff; }
   .masked {
     color: transparent !important;
     background: #232428;
@@ -596,6 +596,20 @@
 
   /* 설정 필 버튼 그룹 */
   .pill-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill-group.voice-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .app-meta {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #2b2c32;
+    text-align: center;
+    font-size: 12px;
+    color: #8c929d;
+    letter-spacing: 0.2px;
+  }
   .pill-btn {
     flex: 1;
     min-width: 64px;
@@ -1034,12 +1048,22 @@
         <button type="button" class="pill-btn" data-val="large">크게 보기</button>
       </div>
     </div>
+    <div class="form-group" style="margin-bottom:14px;">
+      <label>발음 목소리 (누르면 미리듣기)</label>
+      <div class="pill-group voice-grid" id="voicePresetPills">
+        <button type="button" class="pill-btn" data-val="us_default">미국 (기본)</button>
+        <button type="button" class="pill-btn" data-val="us_female">미국 (여성톤)</button>
+        <button type="button" class="pill-btn" data-val="uk_default">영국 (기본)</button>
+        <button type="button" class="pill-btn" data-val="uk_female">영국 (여성톤)</button>
+      </div>
+    </div>
     <button class="menu-item" id="openBulkBtn">📋 여러 단어 일괄 붙여넣기</button>
     <button class="menu-item" id="exportCsvBtn">📤 CSV 파일로 백업 (내보내기)</button>
     <button class="menu-item" id="importCsvBtn">📥 CSV 파일 불러오기 (중복 제외)</button>
     <div class="modal-footer">
       <button class="btn btn-close" data-close="moreModal">닫기</button>
     </div>
+    <div class="app-meta">모든 단어 v1.3 · Made by JB</div>
   </div>
 </div>
 
@@ -1074,7 +1098,8 @@ let state = {
   sortMode: 'newest',
   editingId: null,
   selectedId: null,
-  viewMode: (localStorage.getItem('view_mode_v2') || 'normal')
+  viewMode: (localStorage.getItem('view_mode_v2') || 'normal'),
+  voicePreset: (localStorage.getItem('voice_preset_v1') || 'us_default')
 };
 
 let audioCfg = loadJson('audio_cfg_v1', {
@@ -1139,8 +1164,9 @@ function speakSingle(text) {
   } else if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/\//g, ', ').replace(/[()]/g, ' '));
-    u.lang = 'en-US';
+    u.lang = state.voicePreset.startsWith('uk_') ? 'en-GB' : 'en-US';
     u.rate = audioCfg.rate;
+    u.pitch = state.voicePreset.endsWith('_female') ? 1.15 : 1.0;
     window.speechSynthesis.speak(u);
   }
 }
@@ -1440,7 +1466,6 @@ listEl.addEventListener('click', (e) => {
   const action = target ? target.dataset.action : 'row';
 
   if (action === 'edit') {
-    selectWordItem(id, itemEl);
     openEditModal(word);
     return;
   }
@@ -2128,8 +2153,37 @@ document.getElementById('viewModePills').addEventListener('click', (e) => {
   showToast(state.viewMode === 'large' ? '크게 보기로 변경되었습니다.' : '일반 보기로 변경되었습니다.');
 });
 
+const VOICE_PRESET_LABELS = {
+  us_default: '미국 (기본)',
+  us_female: '미국 (여성톤)',
+  uk_default: '영국 (기본)',
+  uk_female: '영국 (여성톤)'
+};
+
+function applyVoicePreset(preset, preview) {
+  const valid = VOICE_PRESET_LABELS[preset] ? preset : 'us_default';
+  state.voicePreset = valid;
+  try { localStorage.setItem('voice_preset_v1', valid); } catch (e) {}
+  document.querySelectorAll('#voicePresetPills .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.val === valid);
+  });
+  if (hasAndroid && typeof Android.setVoicePreset === 'function') {
+    Android.setVoicePreset(valid, !!preview, audioCfg.rate);
+  } else if (preview) {
+    speakSingle("Hello. Let's practice English words together.");
+  }
+}
+
+document.getElementById('voicePresetPills').addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill-btn');
+  if (!btn) return;
+  applyVoicePreset(btn.dataset.val, true);
+  showToast('발음 목소리: ' + VOICE_PRESET_LABELS[state.voicePreset]);
+});
+
 document.getElementById('moreOpenBtn').addEventListener('click', () => {
   applyViewMode(state.viewMode);
+  applyVoicePreset(state.voicePreset, false);
   openModal('moreModal');
 });
 
@@ -2200,6 +2254,15 @@ window.handleAndroidBack = function() {
 
 // 초기화
 applyViewMode(state.viewMode);
+if (hasAndroid && typeof Android.getVoicePreset === 'function') {
+  try {
+    const localVoice = localStorage.getItem('voice_preset_v1');
+    if (!localVoice) {
+      state.voicePreset = Android.getVoicePreset() || 'us_default';
+    }
+  } catch (e) {}
+}
+applyVoicePreset(state.voicePreset, false);
 loadWordsFromNative();
 if (hasAndroid) {
   try {

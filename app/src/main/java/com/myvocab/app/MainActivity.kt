@@ -112,7 +112,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             singleTtsReady = true
-            singleTts?.language = Locale.US
+            singleTts?.let { tts ->
+                TtsVoiceHelper.applyEnglishVoice(tts, TtsVoiceHelper.getSavedPreset(this))
+            }
         }
     }
 
@@ -193,6 +195,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun bulkAddLines(rawText: String): String = dbHelper.bulkAddLines(rawText)
 
         @JavascriptInterface
+        fun getVoicePreset(): String = TtsVoiceHelper.getSavedPreset(this@MainActivity)
+
+        @JavascriptInterface
+        fun setVoicePreset(preset: String, preview: Boolean, rate: Float) {
+            val saved = TtsVoiceHelper.savePreset(this@MainActivity, preset)
+            if (!preview) return
+            runOnUiThread {
+                val stateObj = try {
+                    JSONObject(TtsPlaybackService.getCurrentStateJson())
+                } catch (_: Exception) {
+                    JSONObject()
+                }
+                if (stateObj.optBoolean("playing", false) && !stateObj.optBoolean("paused", false)) {
+                    val pauseIntent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
+                        action = TtsPlaybackService.ACTION_PAUSE_ONLY
+                    }
+                    startService(pauseIntent)
+                }
+
+                if (singleTtsReady) {
+                    singleTts?.let { tts ->
+                        tts.stop()
+                        val localeOk = TtsVoiceHelper.applyEnglishVoice(tts, saved)
+                        tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                        val sample = if (saved.startsWith("uk_")) {
+                            "Hello. Let's practice English words together."
+                        } else {
+                            "Hello. Let's practice English words together."
+                        }
+                        tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "voice_preview")
+                        if (!localeOk) {
+                            toast("기기에 영국 음성이 없어 기본 영어 음성으로 재생됩니다.")
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun speakSingle(text: String, rate: Float) {
             runOnUiThread {
                 val stateObj = try {
@@ -208,10 +249,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
 
                 if (singleTtsReady) {
-                    singleTts?.stop()
-                    singleTts?.language = Locale.US
-                    singleTts?.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
-                    singleTts?.speak(cleanEnglish(text), TextToSpeech.QUEUE_FLUSH, null, "single")
+                    singleTts?.let { tts ->
+                        tts.stop()
+                        TtsVoiceHelper.applyEnglishVoice(tts, TtsVoiceHelper.getSavedPreset(this@MainActivity))
+                        tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                        tts.speak(cleanEnglish(text), TextToSpeech.QUEUE_FLUSH, null, "single")
+                    }
                 }
             }
         }
