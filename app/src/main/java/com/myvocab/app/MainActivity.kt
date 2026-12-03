@@ -217,17 +217,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (singleTtsReady) {
                     singleTts?.let { tts ->
                         tts.stop()
-                        val localeOk = TtsVoiceHelper.applyEnglishVoice(tts, saved)
+                        TtsVoiceHelper.applyEnglishVoice(tts, saved)
                         tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
-                        val sample = if (saved.startsWith("uk_")) {
-                            "Hello. Let's practice English words together."
-                        } else {
-                            "Hello. Let's practice English words together."
-                        }
-                        tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "voice_preview")
-                        if (!localeOk) {
-                            toast("기기에 영국 음성이 없어 기본 영어 음성으로 재생됩니다.")
-                        }
+                        tts.speak(
+                            "Hello. Let's practice English words together.",
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "voice_preview"
+                        )
                     }
                 }
             }

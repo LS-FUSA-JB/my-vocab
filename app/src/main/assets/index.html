@@ -1050,11 +1050,9 @@
     </div>
     <div class="form-group" style="margin-bottom:14px;">
       <label>발음 목소리 (누르면 미리듣기)</label>
-      <div class="pill-group voice-grid" id="voicePresetPills">
-        <button type="button" class="pill-btn" data-val="us_default">미국 (기본)</button>
-        <button type="button" class="pill-btn" data-val="us_female">미국 (여성톤)</button>
-        <button type="button" class="pill-btn" data-val="uk_default">영국 (기본)</button>
-        <button type="button" class="pill-btn" data-val="uk_female">영국 (여성톤)</button>
+      <div class="pill-group" id="voicePresetPills">
+        <button type="button" class="pill-btn" data-val="voice_1">음성 1</button>
+        <button type="button" class="pill-btn" data-val="voice_2">음성 2</button>
       </div>
     </div>
     <button class="menu-item" id="openBulkBtn">📋 여러 단어 일괄 붙여넣기</button>
@@ -1099,7 +1097,7 @@ let state = {
   editingId: null,
   selectedId: null,
   viewMode: (localStorage.getItem('view_mode_v2') || 'normal'),
-  voicePreset: (localStorage.getItem('voice_preset_v1') || 'us_default')
+  voicePreset: (localStorage.getItem('voice_preset_v2') || 'voice_1')
 };
 
 let audioCfg = loadJson('audio_cfg_v1', {
@@ -1164,9 +1162,9 @@ function speakSingle(text) {
   } else if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/\//g, ', ').replace(/[()]/g, ' '));
-    u.lang = state.voicePreset.startsWith('uk_') ? 'en-GB' : 'en-US';
+    u.lang = 'en-US';
     u.rate = audioCfg.rate;
-    u.pitch = state.voicePreset.endsWith('_female') ? 1.15 : 1.0;
+    u.pitch = state.voicePreset === 'voice_2' ? 0.82 : 1.0;
     window.speechSynthesis.speak(u);
   }
 }
@@ -2154,16 +2152,14 @@ document.getElementById('viewModePills').addEventListener('click', (e) => {
 });
 
 const VOICE_PRESET_LABELS = {
-  us_default: '미국 (기본)',
-  us_female: '미국 (여성톤)',
-  uk_default: '영국 (기본)',
-  uk_female: '영국 (여성톤)'
+  voice_1: '음성 1',
+  voice_2: '음성 2'
 };
 
 function applyVoicePreset(preset, preview) {
-  const valid = VOICE_PRESET_LABELS[preset] ? preset : 'us_default';
+  const valid = VOICE_PRESET_LABELS[preset] ? preset : 'voice_1';
   state.voicePreset = valid;
-  try { localStorage.setItem('voice_preset_v1', valid); } catch (e) {}
+  try { localStorage.setItem('voice_preset_v2', valid); } catch (e) {}
   document.querySelectorAll('#voicePresetPills .pill-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.val === valid);
   });
@@ -2256,9 +2252,9 @@ window.handleAndroidBack = function() {
 applyViewMode(state.viewMode);
 if (hasAndroid && typeof Android.getVoicePreset === 'function') {
   try {
-    const localVoice = localStorage.getItem('voice_preset_v1');
+    const localVoice = localStorage.getItem('voice_preset_v2');
     if (!localVoice) {
-      state.voicePreset = Android.getVoicePreset() || 'us_default';
+      state.voicePreset = Android.getVoicePreset() || 'voice_1';
     }
   } catch (e) {}
 }
