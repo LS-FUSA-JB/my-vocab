@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none';">
 <title>모든 단어</title>
 <style>
   :root {
@@ -601,6 +602,128 @@
     grid-template-columns: 1fr 1fr;
     gap: 6px;
   }
+  .voice-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 8px 6px;
+  }
+  .voice-pill-title { font-size: 13px; font-weight: 600; line-height: 1.2; }
+  .voice-pill-sub {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: #939aa6;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .voice-pill.active .voice-pill-sub { color: #b8dcfa; }
+  .voice-pill.empty-slot { border-style: dashed; color: #9fa6b2; }
+  .voice-manage-btn {
+    width: 100%;
+    margin-top: 7px;
+    background: #1a1c22;
+    border: 1px solid #333742;
+    color: #c8d4e6;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+  }
+  .voice-manage-btn:active { background: #262a34; }
+  .voice-slot-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: #16181d;
+    border: 1px solid #2e323b;
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+    color: #cdd3de;
+  }
+  .voice-clear-btn {
+    background: rgba(239,83,80,0.14);
+    border: 1px solid rgba(239,83,80,0.4);
+    color: #ff8a80;
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .voice-picker-list {
+    max-height: 36vh;
+    min-height: 90px;
+    overflow-y: auto;
+    border: 1px solid #2b2e36;
+    border-radius: 10px;
+    background: #15161a;
+    margin-bottom: 10px;
+  }
+  .voice-opt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 10px 10px 12px;
+    border-bottom: 1px solid #24262d;
+    cursor: pointer;
+  }
+  .voice-opt-row:last-child { border-bottom: none; }
+  .voice-opt-row.assigned { background: rgba(100,181,246,0.14); }
+  .voice-opt-row:active { background: #23262f; }
+  .voice-opt-info { min-width: 0; flex: 1; }
+  .voice-opt-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #fff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .voice-opt-meta {
+    font-size: 11.5px;
+    color: #8f96a3;
+    margin-top: 2px;
+  }
+  .voice-opt-badge {
+    display: inline-block;
+    font-size: 10.5px;
+    color: var(--accent);
+    background: rgba(100,181,246,0.16);
+    padding: 1px 6px;
+    border-radius: 7px;
+    margin-left: 5px;
+  }
+  .voice-opt-preview {
+    background: #252830;
+    border: 1px solid #3a3e48;
+    color: #fff;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .voice-picker-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
   .app-meta {
     margin-top: 12px;
     padding-top: 10px;
@@ -867,7 +990,7 @@
     <div class="modal-title"><span>단어 찾기</span></div>
     <div class="search-box">
       <span>🔍</span>
-      <input type="text" id="searchInput" placeholder="영어, 뜻, 태그, 메모 일부 입력..." autocomplete="off">
+      <input type="text" id="searchInput" maxlength="200" placeholder="영어, 뜻, 태그, 메모 일부 입력..." autocomplete="off">
       <button class="clear-btn" id="searchClearBtn">×</button>
     </div>
     <div class="search-meta" id="searchMeta"></div>
@@ -892,22 +1015,22 @@
     <div class="form-group">
       <label>영어 단어 / 표현</label>
       <div class="input-row">
-        <input type="text" id="inputEn" placeholder="예: comply with" autocomplete="off">
+        <input type="text" id="inputEn" maxlength="500" placeholder="예: comply with" autocomplete="off">
         <button type="button" class="tts-preview-btn" id="previewSpeakBtn" title="발음 듣기">🔊</button>
       </div>
       <div class="dup-box" id="dupBox"></div>
     </div>
     <div class="form-group">
       <label>한국어 뜻</label>
-      <input type="text" id="inputKo" placeholder="예: 지키다, 준수하다" autocomplete="off">
+      <input type="text" id="inputKo" maxlength="500" placeholder="예: 지키다, 준수하다" autocomplete="off">
     </div>
     <div class="form-group">
       <label>태그 / 페이지 (선택)</label>
-      <input type="text" id="inputTag" placeholder="예: 업무, 회화, page3" autocomplete="off">
+      <input type="text" id="inputTag" maxlength="100" placeholder="예: 업무, 회화, page3" autocomplete="off">
     </div>
     <div class="form-group">
       <label>예문 / 발음 메모 (선택)</label>
-      <textarea id="inputMemo" rows="2" placeholder="예문이나 기억할 메모를 적어두세요"></textarea>
+      <textarea id="inputMemo" rows="2" maxlength="2000" placeholder="예문이나 기억할 메모를 적어두세요"></textarea>
     </div>
 
     <div class="modal-footer">
@@ -1050,10 +1173,25 @@
     </div>
     <div class="form-group" style="margin-bottom:14px;">
       <label>발음 목소리 (누르면 미리듣기)</label>
-      <div class="pill-group" id="voicePresetPills">
-        <button type="button" class="pill-btn" data-val="voice_1">음성 1</button>
-        <button type="button" class="pill-btn" data-val="voice_2">음성 2</button>
+      <div class="pill-group voice-grid" id="voicePresetPills">
+        <button type="button" class="pill-btn voice-pill" data-val="voice_1">
+          <span class="voice-pill-title">음성 1</span>
+          <span class="voice-pill-sub">기본</span>
+        </button>
+        <button type="button" class="pill-btn voice-pill" data-val="voice_2">
+          <span class="voice-pill-title">음성 2</span>
+          <span class="voice-pill-sub">기본</span>
+        </button>
+        <button type="button" class="pill-btn voice-pill empty-slot" data-val="voice_3" id="voice3Btn">
+          <span class="voice-pill-title">음성 3</span>
+          <span class="voice-pill-sub" id="voice3Sub">+ 기기 음성 선택</span>
+        </button>
+        <button type="button" class="pill-btn voice-pill empty-slot" data-val="voice_4" id="voice4Btn">
+          <span class="voice-pill-title">음성 4</span>
+          <span class="voice-pill-sub" id="voice4Sub">+ 기기 음성 선택</span>
+        </button>
       </div>
+      <button type="button" class="voice-manage-btn" id="openVoicePickerBtn">🎛 음성 3·4 변경 / 기기 음성 추가</button>
     </div>
     <button class="menu-item" id="openBulkBtn">📋 여러 단어 일괄 붙여넣기</button>
     <button class="menu-item" id="exportCsvBtn">📤 CSV 파일로 백업 (내보내기)</button>
@@ -1061,7 +1199,7 @@
     <div class="modal-footer">
       <button class="btn btn-close" data-close="moreModal">닫기</button>
     </div>
-    <div class="app-meta">모든 단어 v1.3 · Made by JB</div>
+    <div class="app-meta">모든 단어 v1.0 · Made by JB</div>
   </div>
 </div>
 
@@ -1076,6 +1214,58 @@
     <div class="modal-footer">
       <button class="btn btn-close" data-close="bulkModal">취소</button>
       <button class="btn btn-primary" id="bulkSubmitBtn">일괄 등록</button>
+    </div>
+  </div>
+</div>
+
+<!-- 7. 삭제 확인 모달 -->
+<div class="modal-backdrop" id="confirmModal" style="z-index:60;">
+  <div class="modal-card" style="max-width:340px;">
+    <div class="modal-title"><span>단어 삭제</span></div>
+    <div id="confirmMsg" style="font-size:14px; color:#d4d8e0; line-height:1.5; margin-bottom:6px;">이 단어를 삭제할까요?</div>
+    <div class="modal-footer">
+      <button class="btn btn-close" data-close="confirmModal">취소</button>
+      <button class="btn btn-danger" id="confirmOkBtn">삭제</button>
+    </div>
+  </div>
+</div>
+
+<!-- 8. 기기 내장 영어 음성 선택 모달 -->
+<div class="modal-backdrop" id="voicePickerModal" style="z-index:55;">
+  <div class="modal-card">
+    <div class="modal-title"><span>🎛 기기 내장 영어 음성 선택</span></div>
+
+    <div class="form-group" style="margin-bottom:10px;">
+      <label>지정할 슬롯 선택</label>
+      <div class="pill-group" id="pickerSlotPills">
+        <button type="button" class="pill-btn active" data-slot="voice_3">음성 3에 지정</button>
+        <button type="button" class="pill-btn" data-slot="voice_4">음성 4에 지정</button>
+      </div>
+    </div>
+
+    <div class="voice-slot-status" id="pickerSlotStatus">
+      <span id="pickerSlotText">현재 지정된 음성 없음</span>
+      <button type="button" class="voice-clear-btn" id="pickerClearSlotBtn" style="display:none;">비우기</button>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <span id="pickerCountMeta" style="font-size:12px; color:#9aa0a6;">기기 내장 영어 음성 확인 중...</span>
+      <button type="button" id="refreshVoicesBtn" style="background:none; border:none; color:#64b5f6; font-size:12px; font-weight:600; cursor:pointer; padding:2px 4px;">🔄 새로고침</button>
+    </div>
+
+    <div class="voice-picker-list" id="deviceVoiceList"></div>
+
+    <div class="voice-picker-actions">
+      <button type="button" class="chip-action" id="installTtsDataBtn">⬇ 기기에서 음성 더 받기</button>
+      <button type="button" class="chip-action" id="openTtsSettingsBtn">⚙ TTS 엔진 설정</button>
+    </div>
+
+    <div class="hint-note" style="margin-bottom:8px;">
+      이미 설치된 오프라인 음성은 다운로드 없이 바로 선택할 수 있습니다. 새 음성을 내려받고 돌아오면 목록에 자동 반영됩니다.
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-close" data-close="voicePickerModal">닫기</button>
     </div>
   </div>
 </div>
@@ -1193,6 +1383,9 @@ function renderTagBar() {
     tagBarEl.innerHTML = '';
     return;
   }
+  if (state.selectedTag && !tags.includes(state.selectedTag)) {
+    state.selectedTag = '';
+  }
   tagBarEl.classList.add('visible');
   const allChip = `<button class="tag-chip ${state.selectedTag === '' ? 'active' : ''}" data-tag="">전체</button>`;
   const otherChips = tags.map(t =>
@@ -1261,6 +1454,7 @@ function renderList() {
           <button class="empty-btn secondary" id="emptyAddBtn">+ 새 단어 직접 추가</button>
         </div>
       </div>`;
+    updateFastScrollThumb(false);
     return;
   }
 
@@ -1268,6 +1462,7 @@ function renderList() {
     listEl.innerHTML = `<div class="empty-state">${
       state.starOnly ? '별표(★) 체크한 단어가 없습니다.<br>단어 앞 ☆를 눌러 추가해 보세요.' : '표시할 단어가 없습니다.'
     }</div>`;
+    updateFastScrollThumb(false);
     return;
   }
 
@@ -1310,6 +1505,7 @@ function renderList() {
       </div>`;
   }).join('');
   listEl.innerHTML = html;
+  updateFastScrollThumb(false);
 }
 
 // 제목 탭 시 맨 위로 스크롤
@@ -1666,7 +1862,7 @@ window.onPlaybackState = function(st) {
     const activeRow = listEl.querySelector(`.word-item[data-id="${st.currentId}"]`);
     if (activeRow) {
       activeRow.classList.add('speaking');
-      if (prevId !== st.currentId && !document.querySelector('.modal-backdrop.open')) {
+      if (prevId !== st.currentId && !fsDragging && !document.querySelector('.modal-backdrop.open')) {
         activeRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
@@ -1680,12 +1876,23 @@ const searchResultsEl = document.getElementById('searchResults');
 const searchMetaEl = document.getElementById('searchMeta');
 
 function highlightText(text, tokens) {
-  let safe = escapeHtml(text);
-  tokens.forEach(t => {
-    const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    safe = safe.replace(new RegExp(`(${esc})`, 'gi'), '<mark>$1</mark>');
-  });
-  return safe;
+  const raw = String(text || '');
+  const uniq = Array.from(new Set(tokens.filter(Boolean)))
+    .sort((a, b) => b.length - a.length);
+  if (uniq.length === 0) return escapeHtml(raw);
+  const pattern = uniq.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp(pattern, 'gi');
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    if (m.index > last) out += escapeHtml(raw.slice(last, m.index));
+    out += '<mark>' + escapeHtml(m[0]) + '</mark>';
+    last = re.lastIndex;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  if (last < raw.length) out += escapeHtml(raw.slice(last));
+  return out;
 }
 
 function runSearch() {
@@ -1880,11 +2087,20 @@ function handleSave(keepOpen) {
   }
 
   if (hasAndroid) {
-    const resStr = state.editingId === null
-      ? Android.addWord(en, ko, tag, memo)
-      : Android.updateWord(state.editingId, en, ko, tag, memo);
-    const res = JSON.parse(resStr);
-    rawWords = res.words || [];
+    try {
+      const resStr = state.editingId === null
+        ? Android.addWord(en, ko, tag, memo)
+        : Android.updateWord(state.editingId, en, ko, tag, memo);
+      const res = JSON.parse(resStr);
+      if (res.status === 'error') {
+        showToast('영어와 한국어 뜻을 모두 입력하세요.');
+        return;
+      }
+      rawWords = res.words || [];
+    } catch (e) {
+      showToast('저장 중 오류가 발생했습니다.');
+      return;
+    }
   } else {
     if (state.editingId === null) {
       rawWords.unshift({ id: Date.now(), en, ko, starred: false, tag, memo });
@@ -1915,13 +2131,30 @@ document.getElementById('saveContinueBtn').addEventListener('click', () => handl
 
 deleteBtn.addEventListener('click', () => {
   if (state.editingId === null) return;
-  if (!confirm('이 단어를 삭제할까요?')) return;
+  const targetWord = rawWords.find(w => w.id === state.editingId);
+  const label = targetWord ? `"${targetWord.en}" 단어를 삭제할까요?` : '이 단어를 삭제할까요?';
+  document.getElementById('confirmMsg').textContent = label;
+  openModal('confirmModal');
+});
+
+document.getElementById('confirmOkBtn').addEventListener('click', () => {
+  const delId = state.editingId;
+  closeModal('confirmModal');
+  if (delId === null) return;
   if (hasAndroid) {
-    const res = JSON.parse(Android.deleteWord(state.editingId));
-    rawWords = res.words || [];
+    try {
+      const res = JSON.parse(Android.deleteWord(delId));
+      rawWords = res.words || [];
+    } catch (e) {
+      showToast('삭제 중 오류가 발생했습니다.');
+      return;
+    }
   } else {
-    rawWords = rawWords.filter(w => w.id !== state.editingId);
+    rawWords = rawWords.filter(w => w.id !== delId);
   }
+  if (state.selectedId === delId) state.selectedId = null;
+  expandedMemos.delete(delId);
+  state.editingId = null;
   renderTagBar();
   applyFilterSortAndRender();
   closeModal('editModal');
@@ -1935,6 +2168,7 @@ let quizIdx = 0;
 let quizMissed = [];
 let quizCorrectCount = 0;
 let quizLocked = false;
+let quizDirty = false;
 let quizAutoTimer = null;
 
 const quizChoicesEl = document.getElementById('quizChoices');
@@ -1995,11 +2229,12 @@ function buildThreeOptions(correctWord) {
     used.add(txt.toLowerCase());
     distractors.push({ text: txt, isCorrect: false });
   }
-  // 중복 뜻 때문에 2개가 덜 채워졌으면 중복 허용해서 채움
+  // 중복 뜻이 있더라도 정답 텍스트와 동일한 오답 보기는 절대 만들지 않음
+  const correctLower = correctText.toLowerCase();
   for (let i = 0; i < candidates.length && distractors.length < 2; i++) {
     const txt = (candidates[i][field] || '').trim();
-    if (!txt) continue;
-    if (!distractors.some(d => d.text === txt)) {
+    if (!txt || txt.toLowerCase() === correctLower) continue;
+    if (!distractors.some(d => d.text.toLowerCase() === txt.toLowerCase())) {
       distractors.push({ text: txt, isCorrect: false });
     }
   }
@@ -2046,6 +2281,7 @@ function renderQuizQuestion() {
       : '모든 문제를 완벽하게 맞혔습니다!';
     document.getElementById('quizRetryMissedBtn').style.display = quizMissed.length > 0 ? 'block' : 'none';
     showQuizView('quizResultView');
+    quizDirty = false;
     applyFilterSortAndRender();
     return;
   }
@@ -2099,6 +2335,7 @@ quizChoicesEl.addEventListener('click', (e) => {
     quizMissed.push(w);
     if (!w.starred) {
       w.starred = true;
+      quizDirty = true;
       if (hasAndroid) Android.setStar(w.id, true);
     }
     quizFeedbackEl.textContent = '오답 · ★ 별표에 자동 추가되었습니다';
@@ -2153,16 +2390,86 @@ document.getElementById('viewModePills').addEventListener('click', (e) => {
 
 const VOICE_PRESET_LABELS = {
   voice_1: '음성 1',
-  voice_2: '음성 2'
+  voice_2: '음성 2',
+  voice_3: '음성 3',
+  voice_4: '음성 4'
+};
+
+let voiceCatalog = {
+  activePreset: state.voicePreset || 'voice_1',
+  ttsReady: false,
+  slots: {
+    voice_3: { name: '', label: '', available: false },
+    voice_4: { name: '', label: '', available: false }
+  },
+  voices: []
+};
+let pickerTargetSlot = 'voice_3';
+
+function isCustomSlotAssigned(slot) {
+  const info = voiceCatalog.slots && voiceCatalog.slots[slot];
+  return !!(info && info.name);
+}
+
+function updateVoicePresetButtonsUI() {
+  document.querySelectorAll('#voicePresetPills .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.val === state.voicePreset);
+  });
+  ['voice_3', 'voice_4'].forEach((slot) => {
+    const num = slot === 'voice_3' ? '3' : '4';
+    const btn = document.getElementById('voice' + num + 'Btn');
+    const sub = document.getElementById('voice' + num + 'Sub');
+    if (!btn || !sub) return;
+    const info = (voiceCatalog.slots && voiceCatalog.slots[slot]) || { name: '', label: '', available: false };
+    if (info.name) {
+      btn.classList.remove('empty-slot');
+      sub.textContent = info.available === false
+        ? (info.label ? info.label + ' (재설정)' : '재설정 필요')
+        : (info.label || '기기 음성');
+    } else {
+      btn.classList.add('empty-slot');
+      sub.textContent = '+ 기기 음성 선택';
+    }
+  });
+}
+
+function syncVoiceCatalogFromNative() {
+  if (hasAndroid && typeof Android.getVoiceCatalog === 'function') {
+    try {
+      const data = JSON.parse(Android.getVoiceCatalog());
+      if (data && data.slots) {
+        voiceCatalog = data;
+        if (VOICE_PRESET_LABELS[data.activePreset]) {
+          state.voicePreset = data.activePreset;
+          try { localStorage.setItem('voice_preset_v2', state.voicePreset); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+  }
+  updateVoicePresetButtonsUI();
+  if (document.getElementById('voicePickerModal').classList.contains('open')) {
+    renderVoicePickerModal();
+  }
+}
+
+window.onVoiceCatalogUpdated = function(data) {
+  if (!data || !data.slots) return;
+  voiceCatalog = data;
+  if (VOICE_PRESET_LABELS[data.activePreset]) {
+    state.voicePreset = data.activePreset;
+    try { localStorage.setItem('voice_preset_v2', state.voicePreset); } catch (e) {}
+  }
+  updateVoicePresetButtonsUI();
+  if (document.getElementById('voicePickerModal').classList.contains('open')) {
+    renderVoicePickerModal();
+  }
 };
 
 function applyVoicePreset(preset, preview) {
   const valid = VOICE_PRESET_LABELS[preset] ? preset : 'voice_1';
   state.voicePreset = valid;
   try { localStorage.setItem('voice_preset_v2', valid); } catch (e) {}
-  document.querySelectorAll('#voicePresetPills .pill-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.val === valid);
-  });
+  updateVoicePresetButtonsUI();
   if (hasAndroid && typeof Android.setVoicePreset === 'function') {
     Android.setVoicePreset(valid, !!preview, audioCfg.rate);
   } else if (preview) {
@@ -2170,16 +2477,179 @@ function applyVoicePreset(preset, preview) {
   }
 }
 
+function renderVoicePickerModal() {
+  document.querySelectorAll('#pickerSlotPills .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.slot === pickerTargetSlot);
+  });
+
+  const slotInfo = (voiceCatalog.slots && voiceCatalog.slots[pickerTargetSlot]) || { name: '', label: '', available: false };
+  const slotTitle = VOICE_PRESET_LABELS[pickerTargetSlot] || '음성 3';
+  const statusTextEl = document.getElementById('pickerSlotText');
+  const clearBtn = document.getElementById('pickerClearSlotBtn');
+
+  if (slotInfo.name) {
+    statusTextEl.textContent = slotInfo.available === false
+      ? `${slotTitle}: ${slotInfo.label || '기기 음성'} (현재 엔진에 없음)`
+      : `${slotTitle}: ${slotInfo.label || '기기 음성'}`;
+    clearBtn.style.display = 'inline-block';
+  } else {
+    statusTextEl.textContent = `${slotTitle}: 아직 지정되지 않음`;
+    clearBtn.style.display = 'none';
+  }
+
+  const voices = Array.isArray(voiceCatalog.voices) ? voiceCatalog.voices : [];
+  const metaEl = document.getElementById('pickerCountMeta');
+  const listContainer = document.getElementById('deviceVoiceList');
+
+  if (!hasAndroid) {
+    metaEl.textContent = '안드로이드 앱에서 기기 내장 음성을 불러옵니다.';
+    listContainer.innerHTML = '<div style="padding:20px; text-align:center; color:#8f96a3; font-size:13px;">스마트폰에 설치된 오프라인 영어 음성이 여기에 표시됩니다.</div>';
+    return;
+  }
+
+  if (!voiceCatalog.ttsReady) {
+    metaEl.textContent = '기기 음성 엔진 확인 중...';
+    listContainer.innerHTML = '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">기기 내장 영어 음성을 불러오는 중입니다.<br>잠시만 기다려 주세요.</div>';
+    return;
+  }
+
+  metaEl.textContent = `설치된 오프라인 영어 음성 ${voices.length}개 · 눌러서 지정`;
+  if (voices.length === 0) {
+    listContainer.innerHTML = '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">표시할 오프라인 영어 음성이 없습니다.<br>아래 [기기에서 음성 더 받기] 또는 [TTS 엔진 설정]에서 영어 음성을 추가해 보세요.</div>';
+    return;
+  }
+
+  const v3Name = (voiceCatalog.slots.voice_3 && voiceCatalog.slots.voice_3.name) || '';
+  const v4Name = (voiceCatalog.slots.voice_4 && voiceCatalog.slots.voice_4.name) || '';
+
+  listContainer.innerHTML = voices.map((v, idx) => {
+    const badges = [];
+    if (v.name === v3Name) badges.push('<span class="voice-opt-badge">음성 3</span>');
+    if (v.name === v4Name) badges.push('<span class="voice-opt-badge">음성 4</span>');
+    const isCurrentTarget = v.name === slotInfo.name;
+    return `
+      <div class="voice-opt-row ${isCurrentTarget ? 'assigned' : ''}" data-voice-idx="${idx}">
+        <div class="voice-opt-info">
+          <div class="voice-opt-title">${escapeHtml(v.label)}${badges.join('')}</div>
+          <div class="voice-opt-meta">${escapeHtml(v.locale)} · 오프라인 내장</div>
+        </div>
+        <button type="button" class="voice-opt-preview" data-preview-idx="${idx}" title="미리듣기">🔊</button>
+      </div>`;
+  }).join('');
+}
+
+function openVoicePicker(slot) {
+  pickerTargetSlot = (slot === 'voice_4') ? 'voice_4' : 'voice_3';
+  syncVoiceCatalogFromNative();
+  renderVoicePickerModal();
+  openModal('voicePickerModal');
+}
+
 document.getElementById('voicePresetPills').addEventListener('click', (e) => {
   const btn = e.target.closest('.pill-btn');
   if (!btn) return;
-  applyVoicePreset(btn.dataset.val, true);
+  const val = btn.dataset.val;
+  if (val === 'voice_3' || val === 'voice_4') {
+    const info = voiceCatalog.slots && voiceCatalog.slots[val];
+    if (!info || !info.name || info.available === false) {
+      openVoicePicker(val);
+      return;
+    }
+    applyVoicePreset(val, true);
+    showToast(`${VOICE_PRESET_LABELS[val]} (${info.label || '기기 음성'})`);
+    return;
+  }
+  applyVoicePreset(val, true);
   showToast('발음 목소리: ' + VOICE_PRESET_LABELS[state.voicePreset]);
+});
+
+document.getElementById('openVoicePickerBtn').addEventListener('click', () => {
+  const defaultSlot = (state.voicePreset === 'voice_4' || (isCustomSlotAssigned('voice_3') && !isCustomSlotAssigned('voice_4')))
+    ? 'voice_4'
+    : 'voice_3';
+  openVoicePicker(defaultSlot);
+});
+
+document.getElementById('pickerSlotPills').addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill-btn');
+  if (!btn) return;
+  pickerTargetSlot = btn.dataset.slot === 'voice_4' ? 'voice_4' : 'voice_3';
+  renderVoicePickerModal();
+});
+
+document.getElementById('pickerClearSlotBtn').addEventListener('click', () => {
+  if (hasAndroid && typeof Android.clearCustomVoice === 'function') {
+    try {
+      const updated = JSON.parse(Android.clearCustomVoice(pickerTargetSlot));
+      if (updated && updated.slots) {
+        voiceCatalog = updated;
+        state.voicePreset = updated.activePreset || 'voice_1';
+        try { localStorage.setItem('voice_preset_v2', state.voicePreset); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  updateVoicePresetButtonsUI();
+  renderVoicePickerModal();
+  showToast(`${VOICE_PRESET_LABELS[pickerTargetSlot]} 지정이 해제되었습니다.`);
+});
+
+document.getElementById('deviceVoiceList').addEventListener('click', (e) => {
+  const voices = Array.isArray(voiceCatalog.voices) ? voiceCatalog.voices : [];
+  const prevBtn = e.target.closest('[data-preview-idx]');
+  if (prevBtn) {
+    e.stopPropagation();
+    const v = voices[Number(prevBtn.dataset.previewIdx)];
+    if (v && hasAndroid && typeof Android.previewVoiceByName === 'function') {
+      Android.previewVoiceByName(v.name, audioCfg.rate);
+    }
+    return;
+  }
+  const row = e.target.closest('[data-voice-idx]');
+  if (!row) return;
+  const v = voices[Number(row.dataset.voiceIdx)];
+  if (!v) return;
+
+  if (hasAndroid && typeof Android.assignCustomVoice === 'function') {
+    try {
+      const updated = JSON.parse(
+        Android.assignCustomVoice(pickerTargetSlot, v.name, v.label, true, audioCfg.rate)
+      );
+      if (updated && updated.slots) {
+        voiceCatalog = updated;
+        state.voicePreset = updated.activePreset || pickerTargetSlot;
+        try { localStorage.setItem('voice_preset_v2', state.voicePreset); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  updateVoicePresetButtonsUI();
+  closeModal('voicePickerModal');
+  showToast(`${VOICE_PRESET_LABELS[pickerTargetSlot]}에 [${v.label}] 지정 완료`);
+});
+
+document.getElementById('refreshVoicesBtn').addEventListener('click', () => {
+  if (hasAndroid && typeof Android.refreshDeviceVoices === 'function') {
+    voiceCatalog.ttsReady = false;
+    renderVoicePickerModal();
+    Android.refreshDeviceVoices();
+    showToast('기기 내장 음성 목록을 다시 불러오는 중...');
+  }
+});
+
+document.getElementById('installTtsDataBtn').addEventListener('click', () => {
+  if (hasAndroid && typeof Android.openTtsVoiceInstall === 'function') {
+    Android.openTtsVoiceInstall();
+  }
+});
+
+document.getElementById('openTtsSettingsBtn').addEventListener('click', () => {
+  if (hasAndroid && typeof Android.openTtsSettings === 'function') {
+    Android.openTtsSettings();
+  }
 });
 
 document.getElementById('moreOpenBtn').addEventListener('click', () => {
   applyViewMode(state.viewMode);
-  applyVoicePreset(state.voicePreset, false);
+  syncVoiceCatalogFromNative();
   openModal('moreModal');
 });
 
@@ -2196,11 +2666,19 @@ document.getElementById('bulkSubmitBtn').addEventListener('click', () => {
     return;
   }
   if (hasAndroid) {
-    const res = JSON.parse(Android.bulkAddLines(txt));
-    rawWords = res.words || [];
-    renderTagBar();
-    applyFilterSortAndRender();
-    showToast(`추가 ${res.added}개, 중복 제외 ${res.skipped}개`);
+    try {
+      const res = JSON.parse(Android.bulkAddLines(txt));
+      rawWords = res.words || [];
+      renderTagBar();
+      applyFilterSortAndRender();
+      if (res.added === 0 && res.skipped === 0) {
+        showToast('형식에 맞는 단어가 없습니다. (영어, 뜻)');
+      } else {
+        showToast(`추가 ${res.added}개, 중복 제외 ${res.skipped}개`);
+      }
+    } catch (e) {
+      showToast('일괄 등록 중 오류가 발생했습니다.');
+    }
   }
   closeModal('bulkModal');
 });
@@ -2216,13 +2694,19 @@ document.getElementById('importCsvBtn').addEventListener('click', () => {
 });
 
 // ============== 모달 공통 & 뒤로가기 ==============
-const modalIds = ['searchModal', 'editModal', 'audioModal', 'quizModal', 'moreModal', 'bulkModal'];
+const modalIds = ['searchModal', 'editModal', 'audioModal', 'quizModal', 'moreModal', 'bulkModal', 'voicePickerModal', 'confirmModal'];
 
 function openModal(id) {
   document.getElementById(id).classList.add('open');
 }
 function closeModal(id) {
-  if (id === 'quizModal') clearQuizTimer();
+  if (id === 'quizModal') {
+    clearQuizTimer();
+    if (quizDirty) {
+      quizDirty = false;
+      applyFilterSortAndRender();
+    }
+  }
   document.getElementById(id).classList.remove('open');
 }
 
@@ -2250,15 +2734,11 @@ window.handleAndroidBack = function() {
 
 // 초기화
 applyViewMode(state.viewMode);
-if (hasAndroid && typeof Android.getVoicePreset === 'function') {
-  try {
-    const localVoice = localStorage.getItem('voice_preset_v2');
-    if (!localVoice) {
-      state.voicePreset = Android.getVoicePreset() || 'voice_1';
-    }
-  } catch (e) {}
+if (hasAndroid) {
+  syncVoiceCatalogFromNative();
+} else {
+  applyVoicePreset(state.voicePreset, false);
 }
-applyVoicePreset(state.voicePreset, false);
 loadWordsFromNative();
 if (hasAndroid) {
   try {

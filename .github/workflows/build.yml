@@ -1,4 +1,7 @@
-name: Build Android APK
+name: Build Android Release (APK & AAB)
+
+permissions:
+  contents: read
 
 on:
   push:
@@ -6,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -19,6 +22,31 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Verify Release Signing Secrets
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEY_BASE64" ] || [ -z "$SIGNING_STORE_PASSWORD" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
+            echo "::error::배포용 서명 Secrets가 설정되지 않았습니다."
+            echo "GitHub 저장소 Settings > Secrets and variables > Actions에 아래 4개를 등록해 주세요:"
+            echo "  1. SIGNING_KEY_BASE64"
+            echo "  2. SIGNING_STORE_PASSWORD"
+            echo "  3. SIGNING_KEY_ALIAS"
+            echo "  4. SIGNING_KEY_PASSWORD"
+            exit 1
+          fi
+
+      - name: Decode Release Keystore
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: |
+          printf '%s' "$SIGNING_KEY_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
+          test -s "$RUNNER_TEMP/release-keystore.jks"
+          chmod 600 "$RUNNER_TEMP/release-keystore.jks"
+
       - name: Accept Android SDK licenses
         run: |
           if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -30,12 +58,32 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Signed Release APK & AAB
+        env:
+          SIGNING_STORE_FILE: ${{ runner.temp }}/release-keystore.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease bundleRelease --no-daemon
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/MyVocab_v1.0_release.apk
+          cp app/build/outputs/bundle/release/app-release.aab dist/MyVocab_v1.0_release.aab
 
-      - name: Upload APK Artifact
+      - name: Clean up Keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks"
+
+      - name: Upload Release APK (직접 배포 / 원스토어 / 갤럭시 스토어)
         uses: actions/upload-artifact@v4
         with:
-          name: MyVocab-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: MyVocab-Release-APK
+          path: dist/MyVocab_v1.0_release.apk
+          retention-days: 90
+
+      - name: Upload Release AAB (Google Play / 원스토어 정식 제출)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyVocab-Release-AAB
+          path: dist/MyVocab_v1.0_release.aab
           retention-days: 90

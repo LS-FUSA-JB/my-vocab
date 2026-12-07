@@ -5,3 +5,7 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+*.jks
+*.keystore
+*.p12
+*.b64

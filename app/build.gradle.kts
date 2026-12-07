@@ -5,19 +5,36 @@ plugins {
 
 android {
     namespace = "com.myvocab.app"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.myvocab.app"
+        applicationId = "com.jb.myvocab"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 5
-        versionName = "1.3"
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    val keystorePath = System.getenv("SIGNING_STORE_FILE")
+    if (!keystorePath.isNullOrBlank()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (!keystorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

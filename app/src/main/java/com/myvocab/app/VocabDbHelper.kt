@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
@@ -20,11 +21,34 @@ import java.util.Locale
 class VocabDbHelper(appContext: Context) :
     SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
+    class FileTooLargeException : IllegalArgumentException("File exceeds maximum allowed size")
+
     companion object {
         private const val DB_NAME = "myvocab.db"
         private const val DB_VERSION = 1
         private const val TABLE_WORDS = "words"
         private const val TABLE_META = "app_meta"
+        private const val MAX_CSV_BYTES = 15 * 1024 * 1024
+        private const val MAX_EN_LEN = 500
+        private const val MAX_KO_LEN = 500
+        private const val MAX_TAG_LEN = 100
+        private const val MAX_MEMO_LEN = 2000
+        private const val MAX_CREATED_AT_LEN = 32
+        private const val MAX_BULK_LINES = 10000
+        private const val MAX_CSV_ROWS = 50000
+
+        private val FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
+
+        private val HEADER_PAIRS = setOf(
+            "en" to "ko",
+            "english" to "korean",
+            "word" to "meaning",
+            "영어" to "뜻",
+            "영어" to "한국어",
+            "영어" to "한글",
+            "단어" to "뜻",
+            "영단어" to "뜻"
+        )
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -57,6 +81,16 @@ class VocabDbHelper(appContext: Context) :
         // Future migrations
     }
 
+    private fun clip(value: String, maxLen: Int): String = value.trim().take(maxLen)
+
+    private fun unescapeFormulaPrefix(field: String): String {
+        return if (field.length >= 2 && field[0] == '\'' && field[1] in FORMULA_TRIGGERS) {
+            field.substring(1)
+        } else {
+            field
+        }
+    }
+
     private fun todayString(): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     }
@@ -67,6 +101,7 @@ class VocabDbHelper(appContext: Context) :
         }
     }
 
+    @Synchronized
     fun getAllWordsArray(): JSONArray {
         val arr = JSONArray()
         val db = readableDatabase
@@ -92,17 +127,24 @@ class VocabDbHelper(appContext: Context) :
 
     fun getAllWordsJson(): String = getAllWordsArray().toString()
 
+    @Synchronized
     fun addWord(en: String, ko: String, tag: String, memo: String): String {
-        val cleanEn = en.trim()
-        val cleanKo = ko.trim()
+        val cleanEn = clip(en, MAX_EN_LEN)
+        val cleanKo = clip(ko, MAX_KO_LEN)
+        if (cleanEn.isEmpty() || cleanKo.isEmpty()) {
+            return JSONObject().apply {
+                put("status", "error")
+                put("words", getAllWordsArray())
+            }.toString()
+        }
         val db = writableDatabase
         val nextOrder = getMaxSortOrder(db) + 1L
         val cv = ContentValues().apply {
             put("en", cleanEn)
             put("ko", cleanKo)
             put("starred", 0)
-            put("tag", tag.trim())
-            put("memo", memo.trim())
+            put("tag", clip(tag, MAX_TAG_LEN))
+            put("memo", clip(memo, MAX_MEMO_LEN))
             put("sort_order", nextOrder)
             put("created_at", todayString())
         }
@@ -114,13 +156,22 @@ class VocabDbHelper(appContext: Context) :
         }.toString()
     }
 
+    @Synchronized
     fun updateWord(id: Long, en: String, ko: String, tag: String, memo: String): String {
+        val cleanEn = clip(en, MAX_EN_LEN)
+        val cleanKo = clip(ko, MAX_KO_LEN)
+        if (cleanEn.isEmpty() || cleanKo.isEmpty()) {
+            return JSONObject().apply {
+                put("status", "error")
+                put("words", getAllWordsArray())
+            }.toString()
+        }
         val db = writableDatabase
         val cv = ContentValues().apply {
-            put("en", en.trim())
-            put("ko", ko.trim())
-            put("tag", tag.trim())
-            put("memo", memo.trim())
+            put("en", cleanEn)
+            put("ko", cleanKo)
+            put("tag", clip(tag, MAX_TAG_LEN))
+            put("memo", clip(memo, MAX_MEMO_LEN))
         }
         db.update(TABLE_WORDS, cv, "id = ?", arrayOf(id.toString()))
         return JSONObject().apply {
@@ -129,6 +180,7 @@ class VocabDbHelper(appContext: Context) :
         }.toString()
     }
 
+    @Synchronized
     fun deleteWord(id: Long): String {
         val db = writableDatabase
         db.delete(TABLE_WORDS, "id = ?", arrayOf(id.toString()))
@@ -138,6 +190,7 @@ class VocabDbHelper(appContext: Context) :
         }.toString()
     }
 
+    @Synchronized
     fun setStar(id: Long, starred: Boolean): String {
         val db = writableDatabase
         val cv = ContentValues().apply {
@@ -151,6 +204,7 @@ class VocabDbHelper(appContext: Context) :
         }.toString()
     }
 
+    @Synchronized
     fun bulkAddLines(rawText: String): String {
         val db = writableDatabase
         val existingSet = HashSet<String>()
@@ -161,6 +215,7 @@ class VocabDbHelper(appContext: Context) :
         val parsed = ArrayList<Pair<String, String>>()
         val lines = rawText.split(Regex("\\r?\\n"))
         for (rawLine in lines) {
+            if (parsed.size >= MAX_BULK_LINES) break
             val line = rawLine.trim()
             if (line.isEmpty()) continue
             val parts = if (line.contains('\t')) {
@@ -170,8 +225,8 @@ class VocabDbHelper(appContext: Context) :
                 if (csvRow.size >= 2) listOf(csvRow[0], csvRow[1]) else emptyList()
             }
             if (parts.size >= 2) {
-                val en = parts[0].trim()
-                val ko = parts[1].trim()
+                val en = clip(parts[0], MAX_EN_LEN)
+                val ko = clip(parts[1], MAX_KO_LEN)
                 if (en.isNotEmpty() && ko.isNotEmpty()) {
                     parsed.add(en to ko)
                 }
@@ -197,17 +252,18 @@ class VocabDbHelper(appContext: Context) :
             val baseOrder = getMaxSortOrder(db)
             db.beginTransaction()
             try {
-                val stmt = db.compileStatement(
+                db.compileStatement(
                     "INSERT INTO $TABLE_WORDS (en, ko, starred, tag, memo, sort_order, created_at) VALUES (?, ?, 0, '', '', ?, ?)"
-                )
-                val count = toInsert.size
-                for (i in toInsert.indices) {
-                    stmt.clearBindings()
-                    stmt.bindString(1, toInsert[i].first)
-                    stmt.bindString(2, toInsert[i].second)
-                    stmt.bindLong(3, baseOrder + (count - i))
-                    stmt.bindString(4, today)
-                    stmt.executeInsert()
+                ).use { stmt ->
+                    val count = toInsert.size
+                    for (i in toInsert.indices) {
+                        stmt.clearBindings()
+                        stmt.bindString(1, toInsert[i].first)
+                        stmt.bindString(2, toInsert[i].second)
+                        stmt.bindLong(3, baseOrder + (count - i))
+                        stmt.bindString(4, today)
+                        stmt.executeInsert()
+                    }
                 }
                 db.setTransactionSuccessful()
             } finally {
@@ -223,6 +279,12 @@ class VocabDbHelper(appContext: Context) :
         }.toString()
     }
 
+    private fun isHeaderRow(en: String, ko: String): Boolean {
+        val pair = en.lowercase(Locale.US) to ko.lowercase(Locale.US)
+        return HEADER_PAIRS.contains(pair)
+    }
+
+    @Synchronized
     fun importCsvStream(inputStream: InputStream): Pair<Int, Int> {
         val rows = parseCsvStream(inputStream)
         val db = writableDatabase
@@ -235,12 +297,13 @@ class VocabDbHelper(appContext: Context) :
         var skipped = 0
         val validRows = ArrayList<List<String>>()
         for (i in rows.indices) {
+            if (validRows.size >= MAX_CSV_ROWS) break
             val row = rows[i]
             if (row.size < 2) continue
-            val en = row[0].trim()
-            val ko = row[1].trim()
+            val en = clip(unescapeFormulaPrefix(row[0].trim()), MAX_EN_LEN)
+            val ko = clip(unescapeFormulaPrefix(row[1].trim()), MAX_KO_LEN)
             if (en.isEmpty() || ko.isEmpty()) continue
-            if (i == 0 && en.equals("en", ignoreCase = true) && ko.equals("ko", ignoreCase = true)) {
+            if (i == 0 && isHeaderRow(en, ko)) {
                 continue
             }
             val key = en.lowercase(Locale.US)
@@ -248,7 +311,14 @@ class VocabDbHelper(appContext: Context) :
                 skipped++
             } else {
                 existingSet.add(key)
-                validRows.add(row)
+                val normalizedRow = ArrayList<String>(6)
+                normalizedRow.add(en)
+                normalizedRow.add(ko)
+                normalizedRow.add(if (row.size > 2) row[2].trim() else "")
+                normalizedRow.add(if (row.size > 3) clip(unescapeFormulaPrefix(row[3].trim()), MAX_TAG_LEN) else "")
+                normalizedRow.add(if (row.size > 4) clip(unescapeFormulaPrefix(row[4].trim()), MAX_MEMO_LEN) else "")
+                normalizedRow.add(if (row.size > 5) clip(unescapeFormulaPrefix(row[5].trim()), MAX_CREATED_AT_LEN) else "")
+                validRows.add(normalizedRow)
                 added++
             }
         }
@@ -257,26 +327,27 @@ class VocabDbHelper(appContext: Context) :
             val baseOrder = getMaxSortOrder(db)
             db.beginTransaction()
             try {
-                val stmt = db.compileStatement(
+                db.compileStatement(
                     "INSERT INTO $TABLE_WORDS (en, ko, starred, tag, memo, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-                )
-                val count = validRows.size
-                for (i in validRows.indices) {
-                    val row = validRows[i]
-                    val starred = if (row.size > 2 && (row[2].trim() == "1" || row[2].trim() == "★")) 1 else 0
-                    val tag = if (row.size > 3) row[3].trim() else ""
-                    val memo = if (row.size > 4) row[4].trim() else ""
-                    val createdAt = if (row.size > 5) row[5].trim() else ""
+                ).use { stmt ->
+                    val count = validRows.size
+                    for (i in validRows.indices) {
+                        val row = validRows[i]
+                        val starred = if (row.size > 2 && (row[2].trim() == "1" || row[2].trim() == "★")) 1 else 0
+                        val tag = if (row.size > 3) row[3].trim() else ""
+                        val memo = if (row.size > 4) row[4].trim() else ""
+                        val createdAt = if (row.size > 5) row[5].trim() else ""
 
-                    stmt.clearBindings()
-                    stmt.bindString(1, row[0].trim())
-                    stmt.bindString(2, row[1].trim())
-                    stmt.bindLong(3, starred.toLong())
-                    stmt.bindString(4, tag)
-                    stmt.bindString(5, memo)
-                    stmt.bindLong(6, baseOrder + (count - i))
-                    stmt.bindString(7, createdAt)
-                    stmt.executeInsert()
+                        stmt.clearBindings()
+                        stmt.bindString(1, row[0].trim())
+                        stmt.bindString(2, row[1].trim())
+                        stmt.bindLong(3, starred.toLong())
+                        stmt.bindString(4, tag)
+                        stmt.bindString(5, memo)
+                        stmt.bindLong(6, baseOrder + (count - i))
+                        stmt.bindString(7, createdAt)
+                        stmt.executeInsert()
+                    }
                 }
                 db.setTransactionSuccessful()
             } finally {
@@ -286,6 +357,7 @@ class VocabDbHelper(appContext: Context) :
         return added to skipped
     }
 
+    @Synchronized
     fun exportCsvStream(outputStream: OutputStream): Int {
         outputStream.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
         val writer = OutputStreamWriter(outputStream, StandardCharsets.UTF_8)
@@ -318,15 +390,46 @@ class VocabDbHelper(appContext: Context) :
     }
 
     private fun csvEscape(field: String): String {
-        return if (field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r')) {
-            "\"${field.replace("\"", "\"\"")}\""
+        val safe = if (field.isNotEmpty() && field[0] in FORMULA_TRIGGERS) {
+            "'$field"
         } else {
             field
         }
+        return if (safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r')) {
+            "\"${safe.replace("\"", "\"\"")}\""
+        } else {
+            safe
+        }
+    }
+
+    private fun readBytesLimited(inputStream: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = inputStream.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) {
+                throw FileTooLargeException()
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     private fun readTextAutoCharset(inputStream: InputStream): String {
-        val bytes = inputStream.readBytes()
+        val bytes = readBytesLimited(inputStream, MAX_CSV_BYTES)
+        if (bytes.size >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0xFF && b1 == 0xFE) {
+                return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE)
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
+            }
+        }
         return try {
             val decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -366,7 +469,13 @@ class VocabDbHelper(appContext: Context) :
                 }
             } else {
                 when (ch) {
-                    '"' -> inQuotes = true
+                    '"' -> {
+                        if (currentField.isEmpty()) {
+                            inQuotes = true
+                        } else {
+                            currentField.append(ch)
+                        }
+                    }
                     ',' -> {
                         currentRow.add(currentField.toString())
                         currentField.setLength(0)
@@ -422,7 +531,13 @@ class VocabDbHelper(appContext: Context) :
                 }
             } else {
                 when (ch) {
-                    '"' -> inQuotes = true
+                    '"' -> {
+                        if (sb.isEmpty()) {
+                            inQuotes = true
+                        } else {
+                            sb.append(ch)
+                        }
+                    }
                     ',' -> {
                         fields.add(sb.toString())
                         sb.setLength(0)

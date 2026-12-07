@@ -4,59 +4,86 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.view.ViewGroup
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private val ALLOWED_EXTERNAL_HOSTS = setOf(
+            "en.dict.naver.com",
+            "youglish.com"
+        )
+    }
 
     private lateinit var webView: WebView
     private lateinit var dbHelper: VocabDbHelper
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
     private var singleTts: TextToSpeech? = null
+    @Volatile
     private var singleTtsReady = false
+    private var ttsInitSeq = 0L
+    private var needsTtsRefreshOnResume = false
     private var lastBackPressedTime = 0L
 
     private val exportCsvLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                val count = dbHelper.exportCsvStream(out)
-                toast("CSV 백업 완료 (${count}개 단어)")
+        if (uri == null || ioExecutor.isShutdown) return@registerForActivityResult
+        ioExecutor.execute {
+            try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    val count = dbHelper.exportCsvStream(out)
+                    toast("CSV 백업 완료 (${count}개 단어)")
+                } ?: toast("파일을 저장할 수 없습니다.")
+            } catch (_: Exception) {
+                toast("CSV 내보내기 중 오류가 발생했습니다.")
             }
-        } catch (e: Exception) {
-            toast("내보내기 실패: ${e.message}")
         }
     }
 
     private val importCsvLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            contentResolver.openInputStream(uri)?.use { input ->
-                val (added, skipped) = dbHelper.importCsvStream(input)
-                toast("불러오기 완료: 추가 ${added}개, 중복 제외 ${skipped}개")
-                pushWordsRefreshToWeb()
+        if (uri == null || ioExecutor.isShutdown) return@registerForActivityResult
+        ioExecutor.execute {
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    val (added, skipped) = dbHelper.importCsvStream(input)
+                    toast("불러오기 완료: 추가 ${added}개, 중복 제외 ${skipped}개")
+                    pushWordsRefreshToWeb()
+                } ?: toast("파일을 읽을 수 없습니다.")
+            } catch (_: VocabDbHelper.FileTooLargeException) {
+                toast("파일 크기가 너무 큽니다 (최대 15MB).")
+            } catch (_: Exception) {
+                toast("CSV 불러오기 중 오류가 발생했습니다. 파일 형식을 확인해 주세요.")
             }
-        } catch (e: Exception) {
-            toast("불러오기 실패: ${e.message}")
         }
     }
 
@@ -65,33 +92,72 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
 
         dbHelper = VocabDbHelper(applicationContext)
-        singleTts = TextToSpeech(this, this)
+        initSingleTts(bumpGeneration = false)
 
         webView = WebView(this).apply {
             setBackgroundColor(0xFF121212.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            settings.allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            settings.allowUniversalAccessFromFileURLs = false
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    if (uri.scheme == "file" && uri.path == "/android_asset/index.html") {
+                        return false
+                    }
+                    openSafeExternalUri(uri)
+                    return true
+                }
+            }
             webChromeClient = WebChromeClient()
             addJavascriptInterface(AndroidBridge(), "Android")
         }
-        setContentView(webView)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(0xFF121212.toInt())
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        setContentView(rootContainer)
         webView.loadUrl("file:///android_asset/index.html")
 
         TtsPlaybackService.stateListener = { stateJson ->
-            runOnUiThread {
-                webView.evaluateJavascript(
-                    "window.onPlaybackState && window.onPlaybackState($stateJson);",
-                    null
-                )
-            }
+            evalJsSafe("window.onPlaybackState && window.onPlaybackState($stateJson);")
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (isFinishing || isDestroyed) return
                 webView.evaluateJavascript(
                     "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })();"
                 ) { result ->
@@ -109,30 +175,117 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         })
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            singleTtsReady = true
-            singleTts?.let { tts ->
-                TtsVoiceHelper.applyEnglishVoice(tts, TtsVoiceHelper.getSavedPreset(this))
+    private fun initSingleTts(bumpGeneration: Boolean) {
+        if (bumpGeneration) {
+            TtsVoiceHelper.bumpTtsGeneration()
+        }
+        ttsInitSeq += 1L
+        val seq = ttsInitSeq
+        singleTtsReady = false
+        val old = singleTts
+        singleTts = null
+        try {
+            old?.stop()
+            old?.shutdown()
+        } catch (_: Exception) {}
+
+        var created: TextToSpeech? = null
+        created = TextToSpeech(this) { status ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed || seq != ttsInitSeq) {
+                    try { created?.shutdown() } catch (_: Exception) {}
+                    return@runOnUiThread
+                }
+                if (status == TextToSpeech.SUCCESS) {
+                    singleTtsReady = true
+                    created?.let { tts ->
+                        tts.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        TtsVoiceHelper.applyEnglishVoice(this, tts, TtsVoiceHelper.getSavedPreset(this))
+                    }
+                    pushVoiceCatalogToWeb()
+                } else {
+                    singleTtsReady = false
+                    pushVoiceCatalogToWeb()
+                }
             }
         }
+        singleTts = created
+    }
+
+    private fun recreateSingleTts() {
+        initSingleTts(bumpGeneration = true)
+    }
+
+    private fun currentReadyTts(): TextToSpeech? {
+        return if (singleTtsReady) singleTts else null
+    }
+
+    private fun pushVoiceCatalogToWeb() {
+        val catalogJson = TtsVoiceHelper.buildVoiceCatalogJson(this, currentReadyTts())
+        evalJsSafe("window.onVoiceCatalogUpdated && window.onVoiceCatalogUpdated($catalogJson);")
     }
 
     override fun onResume() {
         super.onResume()
         val stateJson = TtsPlaybackService.getCurrentStateJson()
-        webView.evaluateJavascript(
-            "window.onPlaybackState && window.onPlaybackState($stateJson);",
-            null
-        )
+        evalJsSafe("window.onPlaybackState && window.onPlaybackState($stateJson);")
+        if (needsTtsRefreshOnResume) {
+            needsTtsRefreshOnResume = false
+            recreateSingleTts()
+        }
     }
 
     override fun onDestroy() {
+        ttsInitSeq++
+        singleTtsReady = false
         TtsPlaybackService.stateListener = null
-        singleTts?.stop()
-        singleTts?.shutdown()
+        val old = singleTts
         singleTts = null
+        try {
+            old?.stop()
+            old?.shutdown()
+        } catch (_: Exception) {}
+        ioExecutor.shutdown()
+        try {
+            webView.stopLoading()
+            webView.removeJavascriptInterface("Android")
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        } catch (_: Exception) {}
         super.onDestroy()
+    }
+
+    private fun evalJsSafe(script: String) {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                webView.evaluateJavascript(script, null)
+            }
+        }
+    }
+
+    private fun safeStartService(intent: Intent) {
+        try {
+            startService(intent)
+        } catch (_: Exception) {}
+    }
+
+    private fun openSafeExternalUri(uri: Uri) {
+        val scheme = uri.scheme?.lowercase(Locale.US)
+        val host = uri.host?.lowercase(Locale.US)
+        if (scheme != "https" || host == null || host !in ALLOWED_EXTERNAL_HOSTS) {
+            toast("허용되지 않은 외부 링크입니다.")
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Exception) {
+            toast("브라우저를 열 수 없습니다.")
+        }
     }
 
     private fun ensureNotificationPermission() {
@@ -149,17 +302,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun pushWordsRefreshToWeb() {
-        runOnUiThread {
-            webView.evaluateJavascript(
-                "window.reloadFromNative && window.reloadFromNative();",
-                null
-            )
-        }
+        evalJsSafe("window.reloadFromNative && window.reloadFromNative();")
     }
 
     private fun toast(msg: String) {
         runOnUiThread {
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            if (!isDestroyed) {
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -170,6 +320,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .replace(")", " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    private fun pauseBackgroundIfPlaying() {
+        val stateObj = try {
+            JSONObject(TtsPlaybackService.getCurrentStateJson())
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        if (stateObj.optBoolean("playing", false) && !stateObj.optBoolean("paused", false)) {
+            val pauseIntent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
+                action = TtsPlaybackService.ACTION_PAUSE_ONLY
+            }
+            safeStartService(pauseIntent)
+        }
     }
 
     inner class AndroidBridge {
@@ -195,29 +359,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun bulkAddLines(rawText: String): String = dbHelper.bulkAddLines(rawText)
 
         @JavascriptInterface
-        fun getVoicePreset(): String = TtsVoiceHelper.getSavedPreset(this@MainActivity)
-
-        @JavascriptInterface
         fun setVoicePreset(preset: String, preview: Boolean, rate: Float) {
             val saved = TtsVoiceHelper.savePreset(this@MainActivity, preset)
             if (!preview) return
             runOnUiThread {
-                val stateObj = try {
-                    JSONObject(TtsPlaybackService.getCurrentStateJson())
-                } catch (_: Exception) {
-                    JSONObject()
-                }
-                if (stateObj.optBoolean("playing", false) && !stateObj.optBoolean("paused", false)) {
-                    val pauseIntent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
-                        action = TtsPlaybackService.ACTION_PAUSE_ONLY
-                    }
-                    startService(pauseIntent)
-                }
-
+                pauseBackgroundIfPlaying()
                 if (singleTtsReady) {
                     singleTts?.let { tts ->
                         tts.stop()
-                        TtsVoiceHelper.applyEnglishVoice(tts, saved)
+                        TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
                         tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
                         tts.speak(
                             "Hello. Let's practice English words together.",
@@ -231,26 +381,139 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
-        fun speakSingle(text: String, rate: Float) {
-            runOnUiThread {
-                val stateObj = try {
-                    JSONObject(TtsPlaybackService.getCurrentStateJson())
-                } catch (_: Exception) {
-                    JSONObject()
-                }
-                if (stateObj.optBoolean("playing", false) && !stateObj.optBoolean("paused", false)) {
-                    val pauseIntent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
-                        action = TtsPlaybackService.ACTION_PAUSE_ONLY
-                    }
-                    startService(pauseIntent)
-                }
+        fun getVoiceCatalog(): String {
+            return TtsVoiceHelper.buildVoiceCatalogJson(
+                this@MainActivity,
+                currentReadyTts()
+            )
+        }
 
+        @JavascriptInterface
+        fun previewVoiceByName(voiceName: String, rate: Float) {
+            runOnUiThread {
+                pauseBackgroundIfPlaying()
                 if (singleTtsReady) {
                     singleTts?.let { tts ->
                         tts.stop()
-                        TtsVoiceHelper.applyEnglishVoice(tts, TtsVoiceHelper.getSavedPreset(this@MainActivity))
+                        if (TtsVoiceHelper.applySpecificVoiceByName(tts, voiceName)) {
+                            tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                            tts.speak(
+                                "Hello. Let's practice English words together.",
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "voice_picker_preview"
+                            )
+                        } else {
+                            toast("선택한 음성을 재생할 수 없습니다.")
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun assignCustomVoice(
+            slot: String,
+            voiceName: String,
+            label: String,
+            activateAndPreview: Boolean,
+            rate: Float
+        ): String {
+            val ok = TtsVoiceHelper.saveCustomVoice(this@MainActivity, slot, voiceName, label)
+            if (ok && activateAndPreview) {
+                val saved = TtsVoiceHelper.savePreset(this@MainActivity, slot)
+                runOnUiThread {
+                    pauseBackgroundIfPlaying()
+                    if (singleTtsReady) {
+                        singleTts?.let { tts ->
+                            tts.stop()
+                            TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
+                            tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                            tts.speak(
+                                "Hello. Let's practice English words together.",
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "voice_preview"
+                            )
+                        }
+                    }
+                }
+            }
+            return TtsVoiceHelper.buildVoiceCatalogJson(
+                this@MainActivity,
+                currentReadyTts()
+            )
+        }
+
+        @JavascriptInterface
+        fun clearCustomVoice(slot: String): String {
+            TtsVoiceHelper.clearCustomVoice(this@MainActivity, slot)
+            return TtsVoiceHelper.buildVoiceCatalogJson(
+                this@MainActivity,
+                currentReadyTts()
+            )
+        }
+
+        @JavascriptInterface
+        fun refreshDeviceVoices() {
+            runOnUiThread {
+                recreateSingleTts()
+            }
+        }
+
+        @JavascriptInterface
+        fun openTtsVoiceInstall() {
+            runOnUiThread {
+                needsTtsRefreshOnResume = true
+                try {
+                    startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                    } catch (_: Exception) {
+                        try {
+                            startActivity(Intent(Settings.ACTION_SETTINGS))
+                        } catch (_: Exception) {
+                            needsTtsRefreshOnResume = false
+                            toast("설정 > 일반 > 글자 읽어주기에서 음성을 추가해 주세요.")
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openTtsSettings() {
+            runOnUiThread {
+                needsTtsRefreshOnResume = true
+                try {
+                    startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
+                    } catch (_: Exception) {
+                        needsTtsRefreshOnResume = false
+                        toast("기기의 글자 읽어주기 설정을 열 수 없습니다.")
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun speakSingle(text: String, rate: Float) {
+            runOnUiThread {
+                pauseBackgroundIfPlaying()
+                val cleaned = cleanEnglish(text)
+                if (singleTtsReady && cleaned.isNotEmpty()) {
+                    singleTts?.let { tts ->
+                        tts.stop()
+                        TtsVoiceHelper.applyEnglishVoice(
+                            this@MainActivity,
+                            tts,
+                            TtsVoiceHelper.getSavedPreset(this@MainActivity)
+                        )
                         tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
-                        tts.speak(cleanEnglish(text), TextToSpeech.QUEUE_FLUSH, null, "single")
+                        tts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "single")
                     }
                 }
             }
@@ -269,9 +532,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             runOnUiThread {
                 ensureNotificationPermission()
                 singleTts?.stop()
+                TtsPlaybackService.pendingPlaylistJson = playlistJson
                 val intent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
                     action = TtsPlaybackService.ACTION_START
-                    putExtra(TtsPlaybackService.EXTRA_PLAYLIST_JSON, playlistJson)
                     putExtra(TtsPlaybackService.EXTRA_START_INDEX, startIndex)
                     putExtra(TtsPlaybackService.EXTRA_MODE, mode)
                     putExtra(TtsPlaybackService.EXTRA_RATE, rate)
@@ -279,7 +542,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     putExtra(TtsPlaybackService.EXTRA_SHADOW_DELAY, shadowDelayMs)
                     putExtra(TtsPlaybackService.EXTRA_LOOP, loopEnabled)
                 }
-                ContextCompat.startForegroundService(this@MainActivity, intent)
+                try {
+                    ContextCompat.startForegroundService(this@MainActivity, intent)
+                } catch (_: Exception) {
+                    TtsPlaybackService.pendingPlaylistJson = null
+                    toast("백그라운드 재생을 시작할 수 없습니다.")
+                }
             }
         }
 
@@ -289,7 +557,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val intent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
                     action = TtsPlaybackService.ACTION_TOGGLE_PAUSE
                 }
-                startService(intent)
+                safeStartService(intent)
             }
         }
 
@@ -299,7 +567,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val intent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
                     action = TtsPlaybackService.ACTION_NEXT
                 }
-                startService(intent)
+                safeStartService(intent)
             }
         }
 
@@ -309,7 +577,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val intent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
                     action = TtsPlaybackService.ACTION_PREV
                 }
-                startService(intent)
+                safeStartService(intent)
             }
         }
 
@@ -319,7 +587,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val intent = Intent(this@MainActivity, TtsPlaybackService::class.java).apply {
                     action = TtsPlaybackService.ACTION_STOP
                 }
-                startService(intent)
+                safeStartService(intent)
             }
         }
 
@@ -345,8 +613,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun openExternalUrl(url: String) {
             runOnUiThread {
                 try {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    startActivity(intent)
+                    openSafeExternalUri(Uri.parse(url))
                 } catch (_: Exception) {
                     toast("브라우저를 열 수 없습니다.")
                 }

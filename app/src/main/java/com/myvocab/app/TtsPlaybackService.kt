@@ -23,7 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
+class TtsPlaybackService : Service() {
 
     data class PlayItem(val id: Long, val en: String, val ko: String)
 
@@ -31,12 +31,12 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         const val CHANNEL_ID = "myvocab_tts_channel"
         const val NOTIF_ID = 2026
 
-        const val ACTION_START = "com.myvocab.app.ACTION_START"
-        const val ACTION_TOGGLE_PAUSE = "com.myvocab.app.ACTION_TOGGLE_PAUSE"
-        const val ACTION_PAUSE_ONLY = "com.myvocab.app.ACTION_PAUSE_ONLY"
-        const val ACTION_NEXT = "com.myvocab.app.ACTION_NEXT"
-        const val ACTION_PREV = "com.myvocab.app.ACTION_PREV"
-        const val ACTION_STOP = "com.myvocab.app.ACTION_STOP"
+        const val ACTION_START = "com.jb.myvocab.ACTION_START"
+        const val ACTION_TOGGLE_PAUSE = "com.jb.myvocab.ACTION_TOGGLE_PAUSE"
+        const val ACTION_PAUSE_ONLY = "com.jb.myvocab.ACTION_PAUSE_ONLY"
+        const val ACTION_NEXT = "com.jb.myvocab.ACTION_NEXT"
+        const val ACTION_PREV = "com.jb.myvocab.ACTION_PREV"
+        const val ACTION_STOP = "com.jb.myvocab.ACTION_STOP"
 
         const val EXTRA_PLAYLIST_JSON = "playlist_json"
         const val EXTRA_START_INDEX = "start_index"
@@ -50,6 +50,9 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         var stateListener: ((String) -> Unit)? = null
 
         @Volatile
+        var pendingPlaylistJson: String? = null
+
+        @Volatile
         private var currentStateJson: String =
             """{"playing":false,"paused":false,"currentId":-1,"currentEn":"","currentKo":"","index":0,"total":0,"mode":"en_only"}"""
 
@@ -59,6 +62,9 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingStart = false
+    private var serviceDestroyed = false
+    private var ttsInitSeq = 0L
+    private var lastTtsGeneration = TtsVoiceHelper.ttsGeneration
 
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
@@ -87,32 +93,63 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyVocab::TtsWakeLock")
-        tts = TextToSpeech(this, this)
+        initServiceTts()
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            ttsReady = true
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+    private fun initServiceTts() {
+        ttsInitSeq += 1L
+        val seq = ttsInitSeq
+        lastTtsGeneration = TtsVoiceHelper.ttsGeneration
+        ttsReady = false
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
+        tts = TextToSpeech(this) { status ->
+            handler.post {
+                if (serviceDestroyed || seq != ttsInitSeq) return@post
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
 
-                override fun onDone(utteranceId: String?) {
-                    handleUtteranceFinished(utteranceId)
-                }
+                        override fun onDone(utteranceId: String?) {
+                            handleUtteranceFinished(utteranceId)
+                        }
 
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    handleUtteranceFinished(utteranceId)
-                }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            handleUtteranceFinished(utteranceId)
+                        }
 
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    handleUtteranceFinished(utteranceId)
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            handleUtteranceFinished(utteranceId)
+                        }
+                    })
+                    if (pendingStart && isPlaying && !isPaused) {
+                        pendingStart = false
+                        playWordAtCurrentIndex()
+                    }
+                } else {
+                    ttsReady = false
+                    if (pendingStart) {
+                        pendingStart = false
+                        stopPlaybackAndSelf()
+                    }
                 }
-            })
-            if (pendingStart && isPlaying && !isPaused) {
-                pendingStart = false
-                handler.post { playWordAtCurrentIndex() }
             }
+        }
+    }
+
+    private fun refreshTtsIfOutdated() {
+        if (lastTtsGeneration != TtsVoiceHelper.ttsGeneration) {
+            initServiceTts()
         }
     }
 
@@ -121,9 +158,11 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
 
         when (action) {
             ACTION_START -> {
-                val json = intent.getStringExtra(EXTRA_PLAYLIST_JSON) ?: "[]"
+                val json = pendingPlaylistJson ?: intent.getStringExtra(EXTRA_PLAYLIST_JSON) ?: "[]"
+                pendingPlaylistJson = null
                 val parsed = parsePlaylist(json)
                 if (parsed.isEmpty()) {
+                    startAsForeground()
                     stopPlaybackAndSelf()
                     return START_NOT_STICKY
                 }
@@ -142,6 +181,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
                 acquireWakeLock()
                 broadcastState()
 
+                refreshTtsIfOutdated()
                 if (ttsReady) {
                     playWordAtCurrentIndex()
                 } else {
@@ -150,7 +190,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             }
 
             ACTION_TOGGLE_PAUSE -> {
-                if (!isPlaying || playlist.isEmpty()) return START_NOT_STICKY
+                if (!isPlaying || playlist.isEmpty()) {
+                    dismissStaleNotificationAndStop()
+                    return START_NOT_STICKY
+                }
                 if (isPaused) {
                     isPaused = false
                     requestAudioFocus()
@@ -170,7 +213,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             }
 
             ACTION_NEXT -> {
-                if (!isPlaying || playlist.isEmpty()) return START_NOT_STICKY
+                if (!isPlaying || playlist.isEmpty()) {
+                    dismissStaleNotificationAndStop()
+                    return START_NOT_STICKY
+                }
                 currentIndex = (currentIndex + 1) % playlist.size
                 isPaused = false
                 requestAudioFocus()
@@ -181,7 +227,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             }
 
             ACTION_PREV -> {
-                if (!isPlaying || playlist.isEmpty()) return START_NOT_STICKY
+                if (!isPlaying || playlist.isEmpty()) {
+                    dismissStaleNotificationAndStop()
+                    return START_NOT_STICKY
+                }
                 currentIndex = if (currentIndex - 1 < 0) playlist.lastIndex else currentIndex - 1
                 isPaused = false
                 requestAudioFocus()
@@ -209,6 +258,14 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         broadcastState()
     }
 
+    private fun dismissStaleNotificationAndStop() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.cancel(NOTIF_ID)
+        } catch (_: Exception) {}
+        stopSelf()
+    }
+
     private fun stopPlaybackAndSelf() {
         isPlaying = false
         isPaused = false
@@ -223,7 +280,12 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun playWordAtCurrentIndex() {
-        if (!isPlaying || isPaused || playlist.isEmpty() || !ttsReady) return
+        if (!isPlaying || isPaused || playlist.isEmpty()) return
+        refreshTtsIfOutdated()
+        if (!ttsReady) {
+            pendingStart = true
+            return
+        }
 
         sessionToken++
         val token = sessionToken
@@ -237,9 +299,11 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
 
         when (mode) {
             "en_ko" -> {
-                for (r in 1..repeatCount) {
-                    val delay = if (r < repeatCount) 600L else 550L
-                    steps.add(SpeechStep(cleanEn, Locale.US, delay))
+                if (cleanEn.isNotEmpty()) {
+                    for (r in 1..repeatCount) {
+                        val delay = if (r < repeatCount) 600L else 550L
+                        steps.add(SpeechStep(cleanEn, Locale.US, delay))
+                    }
                 }
                 if (cleanKo.isNotEmpty()) {
                     steps.add(SpeechStep(cleanKo, Locale.KOREAN, 1000L))
@@ -249,15 +313,19 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
                 if (cleanKo.isNotEmpty()) {
                     steps.add(SpeechStep(cleanKo, Locale.KOREAN, shadowDelayMs))
                 }
-                for (r in 1..repeatCount) {
-                    val delay = if (r < repeatCount) 650L else 1000L
-                    steps.add(SpeechStep(cleanEn, Locale.US, delay))
+                if (cleanEn.isNotEmpty()) {
+                    for (r in 1..repeatCount) {
+                        val delay = if (r < repeatCount) 650L else 1000L
+                        steps.add(SpeechStep(cleanEn, Locale.US, delay))
+                    }
                 }
             }
             else -> {
-                for (r in 1..repeatCount) {
-                    val delay = if (r < repeatCount) 600L else 950L
-                    steps.add(SpeechStep(cleanEn, Locale.US, delay))
+                if (cleanEn.isNotEmpty()) {
+                    for (r in 1..repeatCount) {
+                        val delay = if (r < repeatCount) 600L else 950L
+                        steps.add(SpeechStep(cleanEn, Locale.US, delay))
+                    }
                 }
             }
         }
@@ -285,7 +353,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         val engine = tts ?: return
 
         if (step.locale == Locale.US) {
-            TtsVoiceHelper.applyEnglishVoice(engine, TtsVoiceHelper.getSavedPreset(this))
+            TtsVoiceHelper.applyEnglishVoice(this, engine, TtsVoiceHelper.getSavedPreset(this))
             engine.setSpeechRate(speechRate)
         } else {
             TtsVoiceHelper.applyKoreanVoice(engine)
@@ -396,6 +464,8 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             put("mode", mode)
         }
         val stateStr = obj.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
         currentStateJson = stateStr
         stateListener?.invoke(stateStr)
     }
@@ -499,6 +569,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
 
     private fun requestAudioFocus() {
         val am = audioManager ?: return
+        abandonAudioFocus()
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -526,6 +597,8 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        serviceDestroyed = true
+        ttsInitSeq++
         sessionToken++
         handler.removeCallbacksAndMessages(null)
         tts?.stop()
