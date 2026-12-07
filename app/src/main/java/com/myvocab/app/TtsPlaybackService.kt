@@ -66,7 +66,8 @@ class TtsPlaybackService : Service() {
     private var ttsInitSeq = 0L
     private var lastTtsGeneration = TtsVoiceHelper.ttsGeneration
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val ttsHandler = Handler(Looper.getMainLooper())
+    private val playbackHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -82,6 +83,7 @@ class TtsPlaybackService : Service() {
     private var isPlaying = false
     private var isPaused = false
     private var sessionToken = 0L
+    private var consecutiveErrors = 0
 
     private data class SpeechStep(val text: String, val locale: Locale, val delayAfterMs: Long)
     private var currentSteps: List<SpeechStep> = emptyList()
@@ -101,48 +103,79 @@ class TtsPlaybackService : Service() {
         val seq = ttsInitSeq
         lastTtsGeneration = TtsVoiceHelper.ttsGeneration
         ttsReady = false
+        val old = tts
+        tts = null
         try {
-            tts?.stop()
-            tts?.shutdown()
+            old?.stop()
+            old?.shutdown()
         } catch (_: Exception) {}
-        tts = TextToSpeech(this) { status ->
-            handler.post {
-                if (serviceDestroyed || seq != ttsInitSeq) return@post
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                    tts?.setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {}
 
-                        override fun onDone(utteranceId: String?) {
-                            handleUtteranceFinished(utteranceId)
-                        }
+        val timeoutTask = Runnable {
+            if (!serviceDestroyed && seq == ttsInitSeq && !ttsReady) {
+                ttsReady = false
+                if (pendingStart || isPlaying) {
+                    pendingStart = false
+                    stopPlaybackAndSelf()
+                }
+            }
+        }
+        ttsHandler.postDelayed(timeoutTask, 6000L)
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            handleUtteranceFinished(utteranceId)
-                        }
-
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            handleUtteranceFinished(utteranceId)
-                        }
-                    })
-                    if (pendingStart && isPlaying && !isPaused) {
-                        pendingStart = false
-                        playWordAtCurrentIndex()
+        var created: TextToSpeech? = null
+        try {
+            created = TextToSpeech(this) { status ->
+                ttsHandler.post {
+                    ttsHandler.removeCallbacks(timeoutTask)
+                    if (serviceDestroyed || seq != ttsInitSeq) {
+                        try { created?.shutdown() } catch (_: Exception) {}
+                        return@post
                     }
-                } else {
-                    ttsReady = false
-                    if (pendingStart) {
-                        pendingStart = false
-                        stopPlaybackAndSelf()
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        val active = created ?: tts
+                        active?.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        active?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {}
+
+                            override fun onDone(utteranceId: String?) {
+                                handleUtteranceFinished(utteranceId, hadError = false)
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                handleUtteranceFinished(utteranceId, hadError = true)
+                            }
+
+                            override fun onError(utteranceId: String?, errorCode: Int) {
+                                handleUtteranceFinished(utteranceId, hadError = true)
+                            }
+                        })
+                        if (pendingStart && isPlaying && !isPaused) {
+                            pendingStart = false
+                            playWordAtCurrentIndex()
+                        }
+                    } else {
+                        ttsReady = false
+                        if (pendingStart) {
+                            pendingStart = false
+                            stopPlaybackAndSelf()
+                        }
                     }
                 }
+            }
+            tts = created
+        } catch (_: Exception) {
+            ttsHandler.removeCallbacks(timeoutTask)
+            ttsReady = false
+            tts = null
+            if (pendingStart) {
+                pendingStart = false
+                ttsHandler.post { stopPlaybackAndSelf() }
             }
         }
     }
@@ -169,14 +202,18 @@ class TtsPlaybackService : Service() {
                 playlist = parsed
                 currentIndex = intent.getIntExtra(EXTRA_START_INDEX, 0).coerceIn(0, playlist.lastIndex)
                 mode = intent.getStringExtra(EXTRA_MODE) ?: "en_only"
-                speechRate = intent.getFloatExtra(EXTRA_RATE, 0.95f).coerceIn(0.5f, 1.8f)
+                speechRate = TtsVoiceHelper.safeRate(intent.getFloatExtra(EXTRA_RATE, 0.95f))
                 repeatCount = intent.getIntExtra(EXTRA_REPEAT, 1).coerceIn(1, 5)
                 shadowDelayMs = intent.getLongExtra(EXTRA_SHADOW_DELAY, 2500L).coerceIn(0L, 6000L)
                 loopEnabled = intent.getBooleanExtra(EXTRA_LOOP, true)
 
                 isPlaying = true
                 isPaused = false
-                startAsForeground()
+                consecutiveErrors = 0
+                if (!startAsForeground()) {
+                    stopPlaybackAndSelf()
+                    return START_NOT_STICKY
+                }
                 requestAudioFocus()
                 acquireWakeLock()
                 broadcastState()
@@ -250,7 +287,7 @@ class TtsPlaybackService : Service() {
     private fun pauseInternal() {
         isPaused = true
         sessionToken++
-        handler.removeCallbacksAndMessages(null)
+        playbackHandler.removeCallbacksAndMessages(null)
         tts?.stop()
         releaseWakeLock()
         abandonAudioFocus()
@@ -269,13 +306,16 @@ class TtsPlaybackService : Service() {
     private fun stopPlaybackAndSelf() {
         isPlaying = false
         isPaused = false
+        pendingStart = false
         sessionToken++
-        handler.removeCallbacksAndMessages(null)
+        playbackHandler.removeCallbacksAndMessages(null)
         tts?.stop()
         releaseWakeLock()
         abandonAudioFocus()
         broadcastState()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
         stopSelf()
     }
 
@@ -289,7 +329,7 @@ class TtsPlaybackService : Service() {
 
         sessionToken++
         val token = sessionToken
-        handler.removeCallbacksAndMessages(null)
+        playbackHandler.removeCallbacksAndMessages(null)
         tts?.stop()
 
         val item = playlist[currentIndex]
@@ -361,21 +401,39 @@ class TtsPlaybackService : Service() {
         }
 
         val uttId = "${token}_${stepIdx}"
-        val res = engine.speak(step.text, TextToSpeech.QUEUE_FLUSH, null, uttId)
+        val res = try {
+            engine.speak(step.text, TextToSpeech.QUEUE_FLUSH, null, uttId)
+        } catch (_: Exception) {
+            TextToSpeech.ERROR
+        }
         if (res != TextToSpeech.SUCCESS) {
+            consecutiveErrors++
+            if (consecutiveErrors >= 5) {
+                stopPlaybackAndSelf()
+                return
+            }
             scheduleNextStep(token, stepIdx, 400L)
         }
     }
 
-    private fun handleUtteranceFinished(utteranceId: String?) {
+    private fun handleUtteranceFinished(utteranceId: String?, hadError: Boolean) {
         if (utteranceId == null) return
         val parts = utteranceId.split("_")
         if (parts.size != 2) return
         val token = parts[0].toLongOrNull() ?: return
         val stepIdx = parts[1].toIntOrNull() ?: return
 
-        handler.post {
+        playbackHandler.post {
             if (token != sessionToken || !isPlaying || isPaused) return@post
+            if (hadError) {
+                consecutiveErrors++
+                if (consecutiveErrors >= 5) {
+                    stopPlaybackAndSelf()
+                    return@post
+                }
+            } else {
+                consecutiveErrors = 0
+            }
             val delay = currentSteps.getOrNull(stepIdx)?.delayAfterMs ?: 800L
             scheduleNextStep(token, stepIdx, delay)
         }
@@ -391,14 +449,14 @@ class TtsPlaybackService : Service() {
             }
         }
         if (delayMs <= 0L) {
-            handler.post(runNext)
+            playbackHandler.post(runNext)
         } else {
-            handler.postDelayed(runNext, delayMs)
+            playbackHandler.postDelayed(runNext, delayMs)
         }
     }
 
     private fun scheduleAdvance(token: Long, delayMs: Long) {
-        handler.postDelayed({
+        playbackHandler.postDelayed({
             if (token != sessionToken || !isPlaying || isPaused) return@postDelayed
             advanceToNextWord(token)
         }, delayMs)
@@ -536,19 +594,26 @@ class TtsPlaybackService : Service() {
         )
     }
 
-    private fun startAsForeground() {
-        val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIF_ID, notif)
+    private fun startAsForeground(): Boolean {
+        return try {
+            val notif = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
     private fun updateNotification() {
         if (!isPlaying) return
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification())
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIF_ID, buildNotification())
+        } catch (_: Exception) {}
     }
 
     private fun acquireWakeLock() {
@@ -576,7 +641,7 @@ class TtsPlaybackService : Service() {
             .build()
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(attrs)
-            .setOnAudioFocusChangeListener { focusChange ->
+            .setOnAudioFocusChangeListener({ focusChange ->
                 if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
                     focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                 ) {
@@ -584,7 +649,7 @@ class TtsPlaybackService : Service() {
                         pauseInternal()
                     }
                 }
-            }
+            }, playbackHandler)
             .build()
         audioFocusRequest = req
         am.requestAudioFocus(req)
@@ -600,7 +665,8 @@ class TtsPlaybackService : Service() {
         serviceDestroyed = true
         ttsInitSeq++
         sessionToken++
-        handler.removeCallbacksAndMessages(null)
+        ttsHandler.removeCallbacksAndMessages(null)
+        playbackHandler.removeCallbacksAndMessages(null)
         tts?.stop()
         tts?.shutdown()
         tts = null

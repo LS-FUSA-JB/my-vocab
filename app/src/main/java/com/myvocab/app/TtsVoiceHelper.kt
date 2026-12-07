@@ -33,13 +33,15 @@ object TtsVoiceHelper {
     private const val MAX_VOICE_LABEL_LEN = 60
 
     private val MALE_WORD_REGEX = Regex("""\bmale\b""")
+    private val FEMALE_INDEX_REGEX = Regex("""(?:^|[-_]|smt)f\d{2}(?:$|[-_])""")
+    private val MALE_INDEX_REGEX = Regex("""(?:^|[-_]|smt)m\d{2}(?:$|[-_])""")
 
     private val FEMALE_NAME_HINTS = listOf(
-        "female", "smtf", "_f_", "-f-", "f00", "f01", "f02",
+        "female", "smtf", "_f_", "-f-",
         "sfg", "tpf", "tpc", "iob", "iog", "sfb", "gba", "gbc", "gbg", "fis", "afa", "afc"
     )
     private val MALE_NAME_HINTS = listOf(
-        "smtm", "_m_", "-m-", "m00", "m01", "m02",
+        "smtm", "_m_", "-m-",
         "iom", "tpd", "iol", "rjs", "gbb", "gbd", "afb", "afd", "-end-", "-ene-"
     )
 
@@ -143,6 +145,47 @@ object TtsVoiceHelper {
         return true
     }
 
+    private val ISO3_TO_ISO2_COUNTRY = mapOf(
+        "USA" to "US", "GBR" to "GB", "AUS" to "AU", "CAN" to "CA",
+        "IND" to "IN", "IRL" to "IE", "NZL" to "NZ", "ZAF" to "ZA",
+        "SGP" to "SG", "NGA" to "NG", "PHL" to "PH"
+    )
+
+    fun safeRate(rate: Float): Float {
+        return if (rate.isFinite()) rate.coerceIn(0.5f, 1.8f) else 0.9f
+    }
+
+    private fun normalizeEnglishLocale(locale: Locale?): Locale {
+        if (locale == null) return Locale.US
+        val rawCountry = locale.country.uppercase(Locale.US)
+        val iso2 = ISO3_TO_ISO2_COUNTRY[rawCountry] ?: rawCountry
+        return if (iso2.isNotEmpty()) Locale("en", iso2) else Locale.ENGLISH
+    }
+
+    private fun bestLanguageAvailability(engine: TextToSpeech, locale: Locale?): Int {
+        if (locale == null) return TextToSpeech.LANG_NOT_SUPPORTED
+        return try {
+            val direct = engine.isLanguageAvailable(locale)
+            val normalized = normalizeEnglishLocale(locale)
+            val normScore = if (normalized != locale) {
+                engine.isLanguageAvailable(normalized)
+            } else {
+                TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            maxOf(direct, normScore)
+        } catch (_: Exception) {
+            TextToSpeech.LANG_NOT_SUPPORTED
+        }
+    }
+
+    private fun isLocaleAvailableOnEngine(engine: TextToSpeech, locale: Locale?): Boolean {
+        return bestLanguageAvailability(engine, locale) >= TextToSpeech.LANG_AVAILABLE
+    }
+
+    private fun isCountryAvailableOnEngine(engine: TextToSpeech, locale: Locale?): Boolean {
+        return bestLanguageAvailability(engine, locale) >= TextToSpeech.LANG_COUNTRY_AVAILABLE
+    }
+
     private fun isOfflineInstalledVoice(v: Voice): Boolean {
         if (v.isNetworkConnectionRequired) return false
         if (v.name.lowercase(Locale.US).contains("-network")) return false
@@ -171,8 +214,33 @@ object TtsVoiceHelper {
         } catch (_: Exception) {
             emptyList()
         }
-        return voices.filter { v ->
+        val candidates = voices.filter { v ->
             isOfflineInstalledVoice(v) && isEnglishLocale(v.locale)
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        // Measure language availability per unique locale once.
+        // If the engine reports LANG_COUNTRY_AVAILABLE (>= 1) for any English locale,
+        // require country-level availability for country-specific voices to filter out
+        // uninstalled ghost voices (e.g., UK listed when only US is installed).
+        val scoreByLocale = HashMap<String, Int>()
+        for (v in candidates) {
+            val key = v.locale?.toString() ?: "en"
+            if (!scoreByLocale.containsKey(key)) {
+                scoreByLocale[key] = bestLanguageAvailability(engine, v.locale)
+            }
+        }
+        val engineDistinguishesCountry = scoreByLocale.values.any { it >= TextToSpeech.LANG_COUNTRY_AVAILABLE }
+
+        return candidates.filter { v ->
+            val key = v.locale?.toString() ?: "en"
+            val score = scoreByLocale[key] ?: TextToSpeech.LANG_NOT_SUPPORTED
+            val hasCountry = !v.locale?.country.isNullOrBlank()
+            if (hasCountry && engineDistinguishesCountry) {
+                score >= TextToSpeech.LANG_COUNTRY_AVAILABLE
+            } else {
+                score >= TextToSpeech.LANG_AVAILABLE
+            }
         }.sortedWith(
             compareBy<Voice> { COUNTRY_PRIORITY[it.locale?.country?.uppercase(Locale.US) ?: ""] ?: 50 }
                 .thenBy { it.locale?.country?.uppercase(Locale.US) ?: "" }
@@ -201,6 +269,7 @@ object TtsVoiceHelper {
         val combined = "$nameLower $feats"
         if (combined.contains("female")) return false
         if (MALE_WORD_REGEX.containsMatchIn(combined)) return true
+        if (MALE_INDEX_REGEX.containsMatchIn(nameLower)) return true
         return MALE_NAME_HINTS.any { nameLower.contains(it) }
     }
 
@@ -210,6 +279,7 @@ object TtsVoiceHelper {
         val feats = featureTokens(v)
         val combined = "$nameLower $feats"
         if (combined.contains("female")) return true
+        if (FEMALE_INDEX_REGEX.containsMatchIn(nameLower)) return true
         return FEMALE_NAME_HINTS.any { nameLower.contains(it) }
     }
 
@@ -234,9 +304,53 @@ object TtsVoiceHelper {
     }
 
     /**
+     * Checks whether usable offline US English (en-US) TTS data is installed on the device.
+     */
+    fun hasUsEnglishTtsAvailable(engine: TextToSpeech?): Boolean {
+        if (engine == null) return false
+        if (getOfflineUsVoices(engine).isNotEmpty()) return true
+        return try {
+            val allVoices = try { engine.voices?.toList().orEmpty() } catch (_: Exception) { emptyList() }
+            val anyUsListed = allVoices.any { isUsEnglishLocale(it.locale) }
+            // If engine lists US voices explicitly yet none passed offline installed check, US data is missing
+            if (anyUsListed) return false
+            if (isCountryAvailableOnEngine(engine, Locale.US)) return true
+            // Legacy/minimal engines that return empty voices list and only LANG_AVAILABLE (0) for Locale.US
+            if (allVoices.isEmpty() && isLocaleAvailableOnEngine(engine, Locale.US)) return true
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Checks whether any usable offline English TTS data (US, UK, AU, etc.) is installed on the device.
+     */
+    fun hasEnglishTtsAvailable(engine: TextToSpeech?): Boolean {
+        if (engine == null) return false
+        if (hasUsEnglishTtsAvailable(engine)) return true
+        if (getAllOfflineEnglishVoices(engine).isNotEmpty()) return true
+        return try {
+            val hasInstalledLang =
+                isLocaleAvailableOnEngine(engine, Locale.US) ||
+                    isLocaleAvailableOnEngine(engine, Locale.ENGLISH)
+            if (!hasInstalledLang) return false
+            val allVoices = try { engine.voices?.toList().orEmpty() } catch (_: Exception) { emptyList() }
+            val anyEnglishListed = allVoices.any { isEnglishLocale(it.locale) }
+            !anyEnglishListed
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * Returns JSON catalog of installed offline English voices and custom slot assignments (voice_3, voice_4).
      */
-    fun buildVoiceCatalogJson(context: Context, engine: TextToSpeech?): String {
+    fun buildVoiceCatalogJson(
+        context: Context,
+        engine: TextToSpeech?,
+        ttsChecked: Boolean = (engine != null)
+    ): String {
         val voices = if (engine != null) getAllOfflineEnglishVoices(engine) else emptyList()
         val voiceNamesSet = voices.map { it.name }.toSet()
 
@@ -278,18 +392,44 @@ object TtsVoiceHelper {
             put(PRESET_VOICE_3, JSONObject().apply {
                 put("name", v3Name)
                 put("label", v3Label)
-                put("available", v3Name.isNotEmpty() && (engine == null || v3Name in voiceNamesSet))
+                put("available", v3Name.isNotEmpty() && (!ttsChecked || (engine != null && v3Name in voiceNamesSet)))
             })
             put(PRESET_VOICE_4, JSONObject().apply {
                 put("name", v4Name)
                 put("label", v4Label)
-                put("available", v4Name.isNotEmpty() && (engine == null || v4Name in voiceNamesSet))
+                put("available", v4Name.isNotEmpty() && (!ttsChecked || (engine != null && v4Name in voiceNamesSet)))
             })
+        }
+
+        val usAvailable = hasUsEnglishTtsAvailable(engine)
+        val anyEnglishAvailable = usAvailable || hasEnglishTtsAvailable(engine)
+        val usVoices = if (engine != null) getOfflineUsVoices(engine) else emptyList()
+        val usFemaleVoices = usVoices.filter { isLikelyFemale(it) }
+        val usMaleVoices = usVoices.filter { isLikelyMale(it) }
+        val usOtherVoices = usVoices.filter { !isLikelyFemale(it) && !isLikelyMale(it) }
+
+        val usFemaleMode = when {
+            !usAvailable -> "missing"
+            usFemaleVoices.isNotEmpty() -> "native"
+            usMaleVoices.isNotEmpty() && usOtherVoices.isNotEmpty() -> "native"
+            usMaleVoices.isNotEmpty() -> "pitch"
+            else -> "native"
+        }
+        val usMaleMode = when {
+            !usAvailable -> "missing"
+            usMaleVoices.isNotEmpty() -> "native"
+            usFemaleVoices.isEmpty() && usVoices.size >= 2 -> "native"
+            else -> "pitch"
         }
 
         val root = JSONObject().apply {
             put("activePreset", getSavedPreset(context))
             put("ttsReady", engine != null)
+            put("ttsChecked", ttsChecked)
+            put("usTtsAvailable", usAvailable)
+            put("englishTtsAvailable", anyEnglishAvailable)
+            put("usFemaleMode", usFemaleMode)
+            put("usMaleMode", usMaleMode)
             put("slots", slotsObj)
             put("voices", voicesArr)
         }
@@ -305,11 +445,11 @@ object TtsVoiceHelper {
         val target = getAllOfflineEnglishVoices(engine).firstOrNull { it.name == voiceName } ?: return false
         return try {
             if (target.locale != null) {
-                engine.language = target.locale
+                safeSetLanguage(engine, target.locale)
             }
             val applied = safeSetVoice(engine, target)
             if (applied) {
-                engine.setPitch(1.0f)
+                safeSetPitch(engine, 1.0f)
             }
             applied
         } catch (_: Exception) {
@@ -339,37 +479,54 @@ object TtsVoiceHelper {
         applyDefaultTwoVoice(engine, preset)
     }
 
+    /**
+     * Applies default US Female (voice_1) or US Male (voice_2) voice deterministically:
+     * - If both female & male voices exist: voice_1 = female (pitch 1.0), voice_2 = male (pitch 1.0).
+     * - If only male voice exists: voice_1 (US Female) = lighter pitch 1.18, voice_2 (US Male) = pitch 1.0.
+     * - If only female/unknown voice exists: voice_1 (US Female) = pitch 1.0, voice_2 (US Male) = deeper pitch 0.82.
+     */
     private fun applyDefaultTwoVoice(engine: TextToSpeech, preset: String) {
-        engine.language = Locale.US
+        safeSetLanguage(engine, Locale.US)
 
         val systemDefaultVoice = try { engine.defaultVoice } catch (_: Exception) { null }
-        val voices = getOfflineUsVoices(engine)
+        val usVoices = getOfflineUsVoices(engine)
+        val voices = if (usVoices.isNotEmpty()) usVoices else getAllOfflineEnglishVoices(engine)
+        if (usVoices.isEmpty() && voices.isNotEmpty() && voices.first().locale != null) {
+            safeSetLanguage(engine, voices.first().locale)
+        }
 
         val femaleVoices = voices.filter { isLikelyFemale(it) }
         val maleVoices = voices.filter { isLikelyMale(it) }
         val otherVoices = voices.filter { !isLikelyFemale(it) && !isLikelyMale(it) }
 
-        val defaultIsUs = isUsEnglishLocale(systemDefaultVoice?.locale)
-        val baseDefaultVoice = if (systemDefaultVoice != null && defaultIsUs) systemDefaultVoice else voices.firstOrNull()
-        val defaultIsMale = baseDefaultVoice != null && isLikelyMale(baseDefaultVoice)
+        val defaultMatchesPool = if (usVoices.isNotEmpty()) {
+            isUsEnglishLocale(systemDefaultVoice?.locale)
+        } else {
+            isEnglishLocale(systemDefaultVoice?.locale)
+        }
+        val baseDefaultVoice = if (systemDefaultVoice != null && defaultMatchesPool) {
+            systemDefaultVoice
+        } else {
+            voices.firstOrNull()
+        }
 
-        // Case 1: Both female and male offline US voices are installed
+        // Case 1: Both female and male offline English voices are installed
         if (femaleVoices.isNotEmpty() && maleVoices.isNotEmpty()) {
             val target = if (preset == PRESET_VOICE_1) {
-                if (systemDefaultVoice != null && defaultIsUs && isLikelyFemale(systemDefaultVoice)) {
+                if (systemDefaultVoice != null && defaultMatchesPool && isLikelyFemale(systemDefaultVoice)) {
                     systemDefaultVoice
                 } else {
                     femaleVoices.first()
                 }
             } else {
-                if (systemDefaultVoice != null && defaultIsUs && isLikelyMale(systemDefaultVoice)) {
+                if (systemDefaultVoice != null && defaultMatchesPool && isLikelyMale(systemDefaultVoice)) {
                     systemDefaultVoice
                 } else {
                     maleVoices.first()
                 }
             }
             safeSetVoice(engine, target)
-            engine.setPitch(1.0f)
+            safeSetPitch(engine, 1.0f)
             return
         }
 
@@ -378,20 +535,22 @@ object TtsVoiceHelper {
             val nonMaleOther = otherVoices.firstOrNull { it.name != maleVoices.first().name }
             if (nonMaleOther != null) {
                 safeSetVoice(engine, if (preset == PRESET_VOICE_1) nonMaleOther else maleVoices.first())
-                engine.setPitch(1.0f)
+                safeSetPitch(engine, 1.0f)
                 return
             }
-            val baseVoice = if (systemDefaultVoice != null && defaultIsUs) systemDefaultVoice else maleVoices.first()
+            val baseVoice = if (systemDefaultVoice != null && defaultMatchesPool) systemDefaultVoice else maleVoices.first()
             safeSetVoice(engine, baseVoice)
-            engine.setPitch(if (preset == PRESET_VOICE_1) 1.0f else 1.18f)
+            // voice_1 = US Female (higher tone), voice_2 = US Male (natural 1.0)
+            safeSetPitch(engine, if (preset == PRESET_VOICE_1) 1.18f else 1.0f)
             return
         }
 
         // Case 3: Only female voice(s) exist (typical default Galaxy)
         if (femaleVoices.isNotEmpty()) {
-            val baseVoice = if (systemDefaultVoice != null && defaultIsUs) systemDefaultVoice else femaleVoices.first()
+            val baseVoice = if (systemDefaultVoice != null && defaultMatchesPool) systemDefaultVoice else femaleVoices.first()
             safeSetVoice(engine, baseVoice)
-            engine.setPitch(if (preset == PRESET_VOICE_1) 1.0f else 0.82f)
+            // voice_1 = US Female (natural 1.0), voice_2 = US Male (deeper tone)
+            safeSetPitch(engine, if (preset == PRESET_VOICE_1) 1.0f else 0.82f)
             return
         }
 
@@ -400,19 +559,32 @@ object TtsVoiceHelper {
             if (baseDefaultVoice != null) {
                 safeSetVoice(engine, baseDefaultVoice)
             }
-            engine.setPitch(1.0f)
+            safeSetPitch(engine, 1.0f)
         } else {
             val distinctVoice = voices.firstOrNull { it.name != baseDefaultVoice?.name }
             if (distinctVoice != null) {
                 safeSetVoice(engine, distinctVoice)
-                engine.setPitch(1.0f)
+                safeSetPitch(engine, 1.0f)
             } else {
                 if (baseDefaultVoice != null) {
                     safeSetVoice(engine, baseDefaultVoice)
                 }
-                engine.setPitch(if (defaultIsMale) 1.18f else 0.82f)
+                safeSetPitch(engine, 0.82f)
             }
         }
+    }
+
+    private fun safeSetLanguage(engine: TextToSpeech, locale: Locale?) {
+        if (locale == null) return
+        try {
+            engine.language = locale
+        } catch (_: Exception) {}
+    }
+
+    private fun safeSetPitch(engine: TextToSpeech, pitch: Float) {
+        try {
+            engine.setPitch(if (pitch.isFinite()) pitch.coerceIn(0.5f, 2.0f) else 1.0f)
+        } catch (_: Exception) {}
     }
 
     private fun safeSetVoice(engine: TextToSpeech, voice: Voice?): Boolean {
@@ -425,9 +597,7 @@ object TtsVoiceHelper {
     }
 
     fun applyKoreanVoice(engine: TextToSpeech) {
-        try {
-            engine.language = Locale.KOREAN
-            engine.setPitch(1.0f)
-        } catch (_: Exception) {}
+        safeSetLanguage(engine, Locale.KOREAN)
+        safeSetPitch(engine, 1.0f)
     }
 }

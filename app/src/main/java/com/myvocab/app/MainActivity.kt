@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.webkit.JavascriptInterface
@@ -43,13 +45,17 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var dbHelper: VocabDbHelper
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
     @Volatile
     private var singleTts: TextToSpeech? = null
     @Volatile
     private var singleTtsReady = false
+    @Volatile
+    private var ttsChecked = false
     private var ttsInitSeq = 0L
     private var needsTtsRefreshOnResume = false
+    private var pendingDelayedRecheck = false
     private var lastBackPressedTime = 0L
 
     private val exportCsvLauncher = registerForActivityResult(
@@ -92,7 +98,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         dbHelper = VocabDbHelper(applicationContext)
-        initSingleTts(bumpGeneration = false)
 
         webView = WebView(this).apply {
             setBackgroundColor(0xFF121212.toInt())
@@ -117,6 +122,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     openSafeExternalUri(uri)
                     return true
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    pushVoiceCatalogToWeb()
+                    val stateJson = TtsPlaybackService.getCurrentStateJson()
+                    evalJsSafe("window.onPlaybackState && window.onPlaybackState($stateJson);")
                 }
             }
             webChromeClient = WebChromeClient()
@@ -150,6 +162,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(rootContainer)
         webView.loadUrl("file:///android_asset/index.html")
+        initSingleTts(bumpGeneration = false)
 
         TtsPlaybackService.stateListener = { stateJson ->
             evalJsSafe("window.onPlaybackState && window.onPlaybackState($stateJson);")
@@ -175,13 +188,15 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun initSingleTts(bumpGeneration: Boolean) {
+    private fun initSingleTts(bumpGeneration: Boolean, allowDelayedRetry: Boolean = false) {
         if (bumpGeneration) {
             TtsVoiceHelper.bumpTtsGeneration()
         }
         ttsInitSeq += 1L
         val seq = ttsInitSeq
         singleTtsReady = false
+        ttsChecked = false
+        pendingDelayedRecheck = allowDelayedRetry
         val old = singleTts
         singleTts = null
         try {
@@ -189,36 +204,78 @@ class MainActivity : AppCompatActivity() {
             old?.shutdown()
         } catch (_: Exception) {}
 
+        if (bumpGeneration) {
+            pushVoiceCatalogToWeb()
+        }
+
         var created: TextToSpeech? = null
-        created = TextToSpeech(this) { status ->
-            runOnUiThread {
-                if (isFinishing || isDestroyed || seq != ttsInitSeq) {
-                    try { created?.shutdown() } catch (_: Exception) {}
-                    return@runOnUiThread
-                }
-                if (status == TextToSpeech.SUCCESS) {
-                    singleTtsReady = true
-                    created?.let { tts ->
-                        tts.setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
-                        TtsVoiceHelper.applyEnglishVoice(this, tts, TtsVoiceHelper.getSavedPreset(this))
-                    }
-                    pushVoiceCatalogToWeb()
-                } else {
-                    singleTtsReady = false
-                    pushVoiceCatalogToWeb()
-                }
+        val timeoutTask = Runnable {
+            if (!isFinishing && !isDestroyed && seq == ttsInitSeq && !ttsChecked) {
+                ttsChecked = true
+                singleTtsReady = false
+                pendingDelayedRecheck = false
+                pushVoiceCatalogToWeb()
             }
         }
-        singleTts = created
+        mainHandler.postDelayed(timeoutTask, 4500L)
+
+        try {
+            created = TextToSpeech(this) { status ->
+                mainHandler.post {
+                    mainHandler.removeCallbacks(timeoutTask)
+                    if (isFinishing || isDestroyed || seq != ttsInitSeq) {
+                        try { created?.shutdown() } catch (_: Exception) {}
+                        return@post
+                    }
+                    ttsChecked = true
+                    if (status == TextToSpeech.SUCCESS) {
+                        singleTtsReady = true
+                        val active = created ?: singleTts
+                        active?.let { tts ->
+                            tts.setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            TtsVoiceHelper.applyEnglishVoice(this, tts, TtsVoiceHelper.getSavedPreset(this))
+                        }
+                        pushVoiceCatalogToWeb()
+
+                        // If user just returned from TTS install screen and voice pack is still unpacking,
+                        // perform one automatic silent re-check 2.5 seconds later.
+                        if (pendingDelayedRecheck && !TtsVoiceHelper.hasUsEnglishTtsAvailable(active)) {
+                            pendingDelayedRecheck = false
+                            mainHandler.postDelayed({
+                                if (!isFinishing && !isDestroyed && seq == ttsInitSeq &&
+                                    !TtsVoiceHelper.hasUsEnglishTtsAvailable(currentReadyTts())
+                                ) {
+                                    initSingleTts(bumpGeneration = true, allowDelayedRetry = false)
+                                }
+                            }, 2500L)
+                        } else {
+                            pendingDelayedRecheck = false
+                        }
+                    } else {
+                        singleTtsReady = false
+                        pendingDelayedRecheck = false
+                        pushVoiceCatalogToWeb()
+                    }
+                }
+            }
+            singleTts = created
+        } catch (_: Exception) {
+            mainHandler.removeCallbacks(timeoutTask)
+            ttsChecked = true
+            singleTtsReady = false
+            pendingDelayedRecheck = false
+            singleTts = null
+            pushVoiceCatalogToWeb()
+        }
     }
 
-    private fun recreateSingleTts() {
-        initSingleTts(bumpGeneration = true)
+    private fun recreateSingleTts(allowDelayedRetry: Boolean = false) {
+        initSingleTts(bumpGeneration = true, allowDelayedRetry = allowDelayedRetry)
     }
 
     private fun currentReadyTts(): TextToSpeech? {
@@ -226,7 +283,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pushVoiceCatalogToWeb() {
-        val catalogJson = TtsVoiceHelper.buildVoiceCatalogJson(this, currentReadyTts())
+        val catalogJson = TtsVoiceHelper.buildVoiceCatalogJson(this, currentReadyTts(), ttsChecked)
         evalJsSafe("window.onVoiceCatalogUpdated && window.onVoiceCatalogUpdated($catalogJson);")
     }
 
@@ -236,13 +293,14 @@ class MainActivity : AppCompatActivity() {
         evalJsSafe("window.onPlaybackState && window.onPlaybackState($stateJson);")
         if (needsTtsRefreshOnResume) {
             needsTtsRefreshOnResume = false
-            recreateSingleTts()
+            recreateSingleTts(allowDelayedRetry = true)
         }
     }
 
     override fun onDestroy() {
         ttsInitSeq++
         singleTtsReady = false
+        mainHandler.removeCallbacksAndMessages(null)
         TtsPlaybackService.stateListener = null
         val old = singleTts
         singleTts = null
@@ -251,18 +309,20 @@ class MainActivity : AppCompatActivity() {
             old?.shutdown()
         } catch (_: Exception) {}
         ioExecutor.shutdown()
-        try {
-            webView.stopLoading()
-            webView.removeJavascriptInterface("Android")
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.destroy()
-        } catch (_: Exception) {}
+        if (::webView.isInitialized) {
+            try {
+                webView.stopLoading()
+                webView.removeJavascriptInterface("Android")
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.destroy()
+            } catch (_: Exception) {}
+        }
         super.onDestroy()
     }
 
     private fun evalJsSafe(script: String) {
         runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(script, null)
             }
         }
@@ -368,7 +428,7 @@ class MainActivity : AppCompatActivity() {
                     singleTts?.let { tts ->
                         tts.stop()
                         TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
-                        tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                        tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
                         tts.speak(
                             "Hello. Let's practice English words together.",
                             TextToSpeech.QUEUE_FLUSH,
@@ -384,7 +444,8 @@ class MainActivity : AppCompatActivity() {
         fun getVoiceCatalog(): String {
             return TtsVoiceHelper.buildVoiceCatalogJson(
                 this@MainActivity,
-                currentReadyTts()
+                currentReadyTts(),
+                ttsChecked
             )
         }
 
@@ -396,7 +457,7 @@ class MainActivity : AppCompatActivity() {
                     singleTts?.let { tts ->
                         tts.stop()
                         if (TtsVoiceHelper.applySpecificVoiceByName(tts, voiceName)) {
-                            tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                            tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
                             tts.speak(
                                 "Hello. Let's practice English words together.",
                                 TextToSpeech.QUEUE_FLUSH,
@@ -428,7 +489,7 @@ class MainActivity : AppCompatActivity() {
                         singleTts?.let { tts ->
                             tts.stop()
                             TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
-                            tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                            tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
                             tts.speak(
                                 "Hello. Let's practice English words together.",
                                 TextToSpeech.QUEUE_FLUSH,
@@ -439,10 +500,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            return TtsVoiceHelper.buildVoiceCatalogJson(
-                this@MainActivity,
-                currentReadyTts()
+            val catalogObj = JSONObject(
+                TtsVoiceHelper.buildVoiceCatalogJson(
+                    this@MainActivity,
+                    currentReadyTts(),
+                    ttsChecked
+                )
             )
+            catalogObj.put("ok", ok)
+            return catalogObj.toString()
         }
 
         @JavascriptInterface
@@ -450,7 +516,8 @@ class MainActivity : AppCompatActivity() {
             TtsVoiceHelper.clearCustomVoice(this@MainActivity, slot)
             return TtsVoiceHelper.buildVoiceCatalogJson(
                 this@MainActivity,
-                currentReadyTts()
+                currentReadyTts(),
+                ttsChecked
             )
         }
 
@@ -465,20 +532,41 @@ class MainActivity : AppCompatActivity() {
         fun openTtsVoiceInstall() {
             runOnUiThread {
                 needsTtsRefreshOnResume = true
-                try {
-                    startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                val activeEnginePkg = try {
+                    singleTts?.defaultEngine?.takeIf { it.isNotBlank() }
                 } catch (_: Exception) {
-                    try {
-                        startActivity(Intent("com.android.settings.TTS_SETTINGS"))
-                    } catch (_: Exception) {
-                        try {
-                            startActivity(Intent(Settings.ACTION_SETTINGS))
-                        } catch (_: Exception) {
-                            needsTtsRefreshOnResume = false
-                            toast("설정 > 일반 > 글자 읽어주기에서 음성을 추가해 주세요.")
-                        }
-                    }
+                    null
                 }
+                val targetedIntent = if (activeEnginePkg != null) {
+                    Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                        setPackage(activeEnginePkg)
+                    }
+                } else {
+                    null
+                }
+                val candidates = listOfNotNull(
+                    targetedIntent,
+                    Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+                    Intent("com.android.settings.TTS_SETTINGS"),
+                    Intent(Settings.ACTION_SETTINGS)
+                )
+                for (intent in candidates) {
+                    try {
+                        if (intent.resolveActivity(packageManager) != null) {
+                            startActivity(intent)
+                            return@runOnUiThread
+                        }
+                    } catch (_: Exception) {}
+                }
+                // Fallback: attempt direct launch without resolveActivity filter
+                for (intent in candidates) {
+                    try {
+                        startActivity(intent)
+                        return@runOnUiThread
+                    } catch (_: Exception) {}
+                }
+                needsTtsRefreshOnResume = false
+                toast("설정 > 일반 > 글자 읽어주기에서 미국 영어 음성을 추가해 주세요.")
             }
         }
 
@@ -504,7 +592,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 pauseBackgroundIfPlaying()
                 val cleaned = cleanEnglish(text)
-                if (singleTtsReady && cleaned.isNotEmpty()) {
+                if (cleaned.isEmpty()) return@runOnUiThread
+                if (singleTtsReady) {
                     singleTts?.let { tts ->
                         tts.stop()
                         TtsVoiceHelper.applyEnglishVoice(
@@ -512,9 +601,11 @@ class MainActivity : AppCompatActivity() {
                             tts,
                             TtsVoiceHelper.getSavedPreset(this@MainActivity)
                         )
-                        tts.setSpeechRate(rate.coerceIn(0.5f, 1.8f))
+                        tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
                         tts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "single")
                     }
+                } else if (!ttsChecked) {
+                    toast("음성 엔진 준비 중입니다. 잠시 후 다시 눌러주세요.")
                 }
             }
         }

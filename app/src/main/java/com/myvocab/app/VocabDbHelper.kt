@@ -214,6 +214,7 @@ class VocabDbHelper(appContext: Context) :
 
         val parsed = ArrayList<Pair<String, String>>()
         val lines = rawText.split(Regex("\\r?\\n"))
+        var firstNonEmptyChecked = false
         for (rawLine in lines) {
             if (parsed.size >= MAX_BULK_LINES) break
             val line = rawLine.trim()
@@ -225,9 +226,13 @@ class VocabDbHelper(appContext: Context) :
                 if (csvRow.size >= 2) listOf(csvRow[0], csvRow[1]) else emptyList()
             }
             if (parts.size >= 2) {
-                val en = clip(parts[0], MAX_EN_LEN)
-                val ko = clip(parts[1], MAX_KO_LEN)
+                val en = clip(unescapeFormulaPrefix(parts[0].trim()), MAX_EN_LEN)
+                val ko = clip(unescapeFormulaPrefix(parts[1].trim()), MAX_KO_LEN)
                 if (en.isNotEmpty() && ko.isNotEmpty()) {
+                    if (!firstNonEmptyChecked) {
+                        firstNonEmptyChecked = true
+                        if (isHeaderRow(en, ko)) continue
+                    }
                     parsed.add(en to ko)
                 }
             }
@@ -390,7 +395,8 @@ class VocabDbHelper(appContext: Context) :
     }
 
     private fun csvEscape(field: String): String {
-        val safe = if (field.isNotEmpty() && field[0] in FORMULA_TRIGGERS) {
+        val trimmedStart = field.trimStart()
+        val safe = if (trimmedStart.isNotEmpty() && trimmedStart[0] in FORMULA_TRIGGERS) {
             "'$field"
         } else {
             field
