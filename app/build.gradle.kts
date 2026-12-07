@@ -16,7 +16,8 @@ android {
     }
 
     val keystorePath = System.getenv("SIGNING_STORE_FILE")
-    if (!keystorePath.isNullOrBlank()) {
+    val hasReleaseKeystore = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
+    if (hasReleaseKeystore) {
         signingConfigs {
             create("release") {
                 storeFile = file(keystorePath)
@@ -32,8 +33,10 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            if (!keystorePath.isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

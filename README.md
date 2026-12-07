@@ -16,9 +16,10 @@
 - **오프라인 발음(TTS) & 백그라운드 연속 듣기:** 영어만 / 영→한 / 한→[대기]→영(섀도잉 대기 **없음(0초)** 지원)
 - **연관 검색, 실시간 중복 감지, 연속 입력, 일괄 붙여넣기, CSV 백업/불러오기(UTF-8/UTF-16/CP949 자동 인식 및 수식 주입 방어)**
 
-## GitHub Actions 배포용 서명 Secrets (4개 필수)
-저장소 `Settings → Secrets and variables → Actions`에 아래 4개를 등록한 뒤 푸시하면 서명된 Release APK와 AAB가 자동 생성됩니다.
-- `SIGNING_KEY_BASE64`
-- `SIGNING_STORE_PASSWORD`
-- `SIGNING_KEY_ALIAS`
-- `SIGNING_KEY_PASSWORD`
+## GitHub Actions 빌드 방식
+- **직접 배포용 (기본, Secrets 불필요):** 별도 설정 없이 푸시하면 R8 난독화·경량화·비디버그가 적용된 `MyVocab_v1.0_release.apk`가 자동 서명되어 생성됩니다.
+- **스토어 제출용 (선택):** 추후 원스토어·구글 플레이 등록 시 저장소 `Settings → Secrets and variables → Actions`에 아래 4개를 등록하면 개인 키로 서명된 Release APK와 AAB가 동시 생성됩니다.
+  - `SIGNING_KEY_BASE64`
+  - `SIGNING_STORE_PASSWORD`
+  - `SIGNING_KEY_ALIAS`
+  - `SIGNING_KEY_PASSWORD`
