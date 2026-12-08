@@ -401,26 +401,12 @@ object TtsVoiceHelper {
             })
         }
 
-        val usAvailable = hasUsEnglishTtsAvailable(engine)
-        val anyEnglishAvailable = usAvailable || hasEnglishTtsAvailable(engine)
-        val usVoices = if (engine != null) getOfflineUsVoices(engine) else emptyList()
-        val usFemaleVoices = usVoices.filter { isLikelyFemale(it) }
-        val usMaleVoices = usVoices.filter { isLikelyMale(it) }
-        val usOtherVoices = usVoices.filter { !isLikelyFemale(it) && !isLikelyMale(it) }
-
-        val usFemaleMode = when {
-            !usAvailable -> "missing"
-            usFemaleVoices.isNotEmpty() -> "native"
-            usMaleVoices.isNotEmpty() && usOtherVoices.isNotEmpty() -> "native"
-            usMaleVoices.isNotEmpty() -> "pitch"
-            else -> "native"
+        val usAvailable = if (voices.any { isUsEnglishLocale(it.locale) }) {
+            true
+        } else {
+            hasUsEnglishTtsAvailable(engine)
         }
-        val usMaleMode = when {
-            !usAvailable -> "missing"
-            usMaleVoices.isNotEmpty() -> "native"
-            usFemaleVoices.isEmpty() && usVoices.size >= 2 -> "native"
-            else -> "pitch"
-        }
+        val anyEnglishAvailable = usAvailable || voices.isNotEmpty() || hasEnglishTtsAvailable(engine)
 
         val root = JSONObject().apply {
             put("activePreset", getSavedPreset(context))
@@ -428,8 +414,6 @@ object TtsVoiceHelper {
             put("ttsChecked", ttsChecked)
             put("usTtsAvailable", usAvailable)
             put("englishTtsAvailable", anyEnglishAvailable)
-            put("usFemaleMode", usFemaleMode)
-            put("usMaleMode", usMaleMode)
             put("slots", slotsObj)
             put("voices", voicesArr)
         }

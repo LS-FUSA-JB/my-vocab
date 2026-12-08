@@ -1254,11 +1254,11 @@
       <div class="pill-group voice-grid" id="voicePresetPills">
         <button type="button" class="pill-btn voice-pill" data-val="voice_1">
           <span class="voice-pill-title">미국 여성</span>
-          <span class="voice-pill-sub" id="voice1Sub">내장 음성</span>
+          <span class="voice-pill-sub" id="voice1Sub">기본</span>
         </button>
         <button type="button" class="pill-btn voice-pill" data-val="voice_2">
           <span class="voice-pill-title">미국 남성</span>
-          <span class="voice-pill-sub" id="voice2Sub">내장 음성</span>
+          <span class="voice-pill-sub" id="voice2Sub">기본</span>
         </button>
         <button type="button" class="pill-btn voice-pill empty-slot" data-val="voice_3" id="voice3Btn">
           <span class="voice-pill-title">추가 음성 1</span>
@@ -1271,7 +1271,6 @@
       </div>
       <button type="button" class="voice-manage-btn" id="openVoicePickerBtn">🎛 추가 음성 1·2 변경 / 기기 음성 추가</button>
     </div>
-    <button class="menu-item" id="openBulkBtn">📋 여러 단어 일괄 붙여넣기</button>
     <button class="menu-item" id="exportCsvBtn">📤 CSV 파일로 백업 (내보내기)</button>
     <button class="menu-item" id="importCsvBtn">📥 CSV 파일 불러오기 (중복 제외)</button>
     <div class="modal-footer">
@@ -1281,22 +1280,7 @@
   </div>
 </div>
 
-<!-- 6. 일괄 붙여넣기 모달 -->
-<div class="modal-backdrop" id="bulkModal">
-  <div class="modal-card">
-    <div class="modal-title"><span>📋 일괄 붙여넣기</span></div>
-    <div class="form-group">
-      <label>한 줄에 하나씩 "영어, 뜻" 또는 엑셀(탭 구분) 형식으로 붙여넣으세요.</label>
-      <textarea id="bulkTextarea" rows="8" placeholder="comply with, 지키다&#10;beforehand, 사전에&#10;fall behind, 뒤처지다"></textarea>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-close" data-close="bulkModal">취소</button>
-      <button class="btn btn-primary" id="bulkSubmitBtn">일괄 등록</button>
-    </div>
-  </div>
-</div>
-
-<!-- 7. 삭제 확인 모달 -->
+<!-- 6. 삭제 확인 모달 -->
 <div class="modal-backdrop" id="confirmModal" style="z-index:60;">
   <div class="modal-card" style="max-width:340px;">
     <div class="modal-title"><span>단어 삭제</span></div>
@@ -1308,10 +1292,10 @@
   </div>
 </div>
 
-<!-- 8. 기기 내장 영어 음성 선택 모달 -->
+<!-- 7. 기기 영어 음성 선택 모달 -->
 <div class="modal-backdrop" id="voicePickerModal" style="z-index:55;">
   <div class="modal-card">
-    <div class="modal-title"><span>🎛 기기 내장 영어 음성 선택</span></div>
+    <div class="modal-title"><span>🎛 기기 영어 음성 선택</span></div>
 
     <div class="form-group" style="margin-bottom:10px;">
       <label>지정할 슬롯 선택</label>
@@ -1327,7 +1311,7 @@
     </div>
 
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-      <span id="pickerCountMeta" style="font-size:12px; color:#9aa0a6;">기기 내장 영어 음성 확인 중...</span>
+      <span id="pickerCountMeta" style="font-size:12px; color:#9aa0a6;">기기 영어 음성 확인 중...</span>
       <button type="button" id="refreshVoicesBtn" style="background:none; border:none; color:#64b5f6; font-size:12px; font-weight:600; cursor:pointer; padding:2px 4px;">🔄 새로고침</button>
     </div>
 
@@ -1348,7 +1332,7 @@
   </div>
 </div>
 
-<!-- 9. 미국 영어 TTS 미설치 안내 게이트 -->
+<!-- 8. 미국 영어 TTS 미설치 안내 게이트 -->
 <div class="tts-gate" id="ttsGateOverlay">
   <div class="tts-gate-card">
     <div class="tts-gate-ico">🔊</div>
@@ -2502,7 +2486,7 @@ document.getElementById('quizQuitBtn').addEventListener('click', () => {
 document.getElementById('quizRetryMissedBtn').addEventListener('click', () => launchQuizDeck(quizMissed));
 document.getElementById('quizRestartBtn').addEventListener('click', () => showQuizView('quizSetupView'));
 
-// ============== 더보기 & 일괄 붙여넣기 / CSV 입출력 ==============
+// ============== 설정 및 데이터 관리 (CSV 입출력) ==============
 function applyViewMode(mode) {
   state.viewMode = (mode === 'large') ? 'large' : 'normal';
   document.body.classList.toggle('large-view', state.viewMode === 'large');
@@ -2532,8 +2516,6 @@ let voiceCatalog = {
   ttsChecked: false,
   usTtsAvailable: true,
   englishTtsAvailable: true,
-  usFemaleMode: 'native',
-  usMaleMode: 'native',
   slots: {
     voice_3: { name: '', label: '', available: false },
     voice_4: { name: '', label: '', available: false }
@@ -2600,20 +2582,15 @@ function isCustomSlotAssigned(slot) {
   return !!(info && info.name);
 }
 
-function modeToSubLabel(mode) {
-  if (mode === 'missing') return '설치 필요';
-  if (mode === 'pitch') return '톤 보정';
-  return '내장 음성';
-}
-
 function updateVoicePresetButtonsUI() {
   document.querySelectorAll('#voicePresetPills .pill-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.val === state.voicePreset);
   });
+  const defaultSubLabel = (voiceCatalog.ttsChecked && !voiceCatalog.usTtsAvailable) ? '설치 필요' : '기본';
   const sub1 = document.getElementById('voice1Sub');
   const sub2 = document.getElementById('voice2Sub');
-  if (sub1) sub1.textContent = voiceCatalog.ttsChecked ? modeToSubLabel(voiceCatalog.usFemaleMode) : '기본';
-  if (sub2) sub2.textContent = voiceCatalog.ttsChecked ? modeToSubLabel(voiceCatalog.usMaleMode) : '기본';
+  if (sub1) sub1.textContent = defaultSubLabel;
+  if (sub2) sub2.textContent = defaultSubLabel;
   ['voice_3', 'voice_4'].forEach((slot) => {
     const num = slot === 'voice_3' ? '3' : '4';
     const btn = document.getElementById('voice' + num + 'Btn');
@@ -2703,14 +2680,14 @@ function renderVoicePickerModal() {
   const listContainer = document.getElementById('deviceVoiceList');
 
   if (!hasAndroid) {
-    metaEl.textContent = '안드로이드 앱에서 기기 내장 음성을 불러옵니다.';
+    metaEl.textContent = '안드로이드 앱에서 기기 음성을 불러옵니다.';
     listContainer.innerHTML = '<div style="padding:20px; text-align:center; color:#8f96a3; font-size:13px;">스마트폰에 설치된 오프라인 영어 음성이 여기에 표시됩니다.</div>';
     return;
   }
 
   if (!voiceCatalog.ttsChecked) {
     metaEl.textContent = '기기 음성 엔진 확인 중...';
-    listContainer.innerHTML = '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">기기 내장 영어 음성을 불러오는 중입니다.<br>잠시만 기다려 주세요.</div>';
+    listContainer.innerHTML = '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">기기 영어 음성을 불러오는 중입니다.<br>잠시만 기다려 주세요.</div>';
     return;
   }
 
@@ -2738,7 +2715,7 @@ function renderVoicePickerModal() {
       <div class="voice-opt-row ${isCurrentTarget ? 'assigned' : ''}" data-voice-idx="${idx}">
         <div class="voice-opt-info">
           <div class="voice-opt-title">${escapeHtml(v.label)}${badges.join('')}</div>
-          <div class="voice-opt-meta">${escapeHtml(v.locale)} · 오프라인 내장</div>
+          <div class="voice-opt-meta">${escapeHtml(v.locale)} · 오프라인</div>
         </div>
         <button type="button" class="voice-opt-preview" data-preview-idx="${idx}" title="미리듣기">🔊</button>
       </div>`;
@@ -2854,7 +2831,7 @@ document.getElementById('refreshVoicesBtn').addEventListener('click', () => {
     voiceCatalog.ttsChecked = false;
     renderVoicePickerModal();
     Android.refreshDeviceVoices();
-    showToast('기기 내장 음성 목록을 다시 불러오는 중...');
+    showToast('기기 음성 목록을 다시 불러오는 중...');
   }
 });
 
@@ -2906,36 +2883,6 @@ document.getElementById('moreOpenBtn').addEventListener('click', () => {
   openModal('moreModal');
 });
 
-document.getElementById('openBulkBtn').addEventListener('click', () => {
-  closeModal('moreModal');
-  document.getElementById('bulkTextarea').value = '';
-  openModal('bulkModal');
-});
-
-document.getElementById('bulkSubmitBtn').addEventListener('click', () => {
-  const txt = document.getElementById('bulkTextarea').value.trim();
-  if (!txt) {
-    showToast('등록할 내용을 붙여넣어 주세요.');
-    return;
-  }
-  if (hasAndroid) {
-    try {
-      const res = JSON.parse(Android.bulkAddLines(txt));
-      rawWords = res.words || [];
-      renderTagBar();
-      applyFilterSortAndRender();
-      if (res.added === 0 && res.skipped === 0) {
-        showToast('형식에 맞는 단어가 없습니다. (영어, 뜻)');
-      } else {
-        showToast(`추가 ${res.added}개, 중복 제외 ${res.skipped}개`);
-      }
-    } catch (e) {
-      showToast('일괄 등록 중 오류가 발생했습니다.');
-    }
-  }
-  closeModal('bulkModal');
-});
-
 document.getElementById('exportCsvBtn').addEventListener('click', () => {
   closeModal('moreModal');
   if (hasAndroid) Android.exportCsv();
@@ -2947,7 +2894,7 @@ document.getElementById('importCsvBtn').addEventListener('click', () => {
 });
 
 // ============== 모달 공통 & 뒤로가기 ==============
-const modalIds = ['searchModal', 'editModal', 'audioModal', 'quizModal', 'moreModal', 'bulkModal', 'voicePickerModal', 'confirmModal'];
+const modalIds = ['searchModal', 'editModal', 'audioModal', 'quizModal', 'moreModal', 'voicePickerModal', 'confirmModal'];
 
 function openModal(id) {
   document.getElementById(id).classList.add('open');

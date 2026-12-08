@@ -34,7 +34,6 @@ class VocabDbHelper(appContext: Context) :
         private const val MAX_TAG_LEN = 100
         private const val MAX_MEMO_LEN = 2000
         private const val MAX_CREATED_AT_LEN = 32
-        private const val MAX_BULK_LINES = 10000
         private const val MAX_CSV_ROWS = 50000
 
         private val FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
@@ -204,85 +203,6 @@ class VocabDbHelper(appContext: Context) :
         }.toString()
     }
 
-    @Synchronized
-    fun bulkAddLines(rawText: String): String {
-        val db = writableDatabase
-        val existingSet = HashSet<String>()
-        db.rawQuery("SELECT LOWER(en) FROM $TABLE_WORDS", null).use { c ->
-            while (c.moveToNext()) existingSet.add(c.getString(0).trim())
-        }
-
-        val parsed = ArrayList<Pair<String, String>>()
-        val lines = rawText.split(Regex("\\r?\\n"))
-        var firstNonEmptyChecked = false
-        for (rawLine in lines) {
-            if (parsed.size >= MAX_BULK_LINES) break
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            val parts = if (line.contains('\t')) {
-                line.split('\t', limit = 2)
-            } else {
-                val csvRow = parseSingleCsvLine(line)
-                if (csvRow.size >= 2) listOf(csvRow[0], csvRow[1]) else emptyList()
-            }
-            if (parts.size >= 2) {
-                val en = clip(unescapeFormulaPrefix(parts[0].trim()), MAX_EN_LEN)
-                val ko = clip(unescapeFormulaPrefix(parts[1].trim()), MAX_KO_LEN)
-                if (en.isNotEmpty() && ko.isNotEmpty()) {
-                    if (!firstNonEmptyChecked) {
-                        firstNonEmptyChecked = true
-                        if (isHeaderRow(en, ko)) continue
-                    }
-                    parsed.add(en to ko)
-                }
-            }
-        }
-
-        var added = 0
-        var skipped = 0
-        val toInsert = ArrayList<Pair<String, String>>()
-        for (pair in parsed) {
-            val key = pair.first.lowercase(Locale.US)
-            if (existingSet.contains(key)) {
-                skipped++
-            } else {
-                existingSet.add(key)
-                toInsert.add(pair)
-                added++
-            }
-        }
-
-        if (toInsert.isNotEmpty()) {
-            val today = todayString()
-            val baseOrder = getMaxSortOrder(db)
-            db.beginTransaction()
-            try {
-                db.compileStatement(
-                    "INSERT INTO $TABLE_WORDS (en, ko, starred, tag, memo, sort_order, created_at) VALUES (?, ?, 0, '', '', ?, ?)"
-                ).use { stmt ->
-                    val count = toInsert.size
-                    for (i in toInsert.indices) {
-                        stmt.clearBindings()
-                        stmt.bindString(1, toInsert[i].first)
-                        stmt.bindString(2, toInsert[i].second)
-                        stmt.bindLong(3, baseOrder + (count - i))
-                        stmt.bindString(4, today)
-                        stmt.executeInsert()
-                    }
-                }
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
-            }
-        }
-
-        return JSONObject().apply {
-            put("status", "ok")
-            put("added", added)
-            put("skipped", skipped)
-            put("words", getAllWordsArray())
-        }.toString()
-    }
 
     private fun isHeaderRow(en: String, ko: String): Boolean {
         val pair = en.lowercase(Locale.US) to ko.lowercase(Locale.US)
@@ -517,43 +437,4 @@ class VocabDbHelper(appContext: Context) :
         return result
     }
 
-    private fun parseSingleCsvLine(line: String): List<String> {
-        val fields = ArrayList<String>()
-        val sb = StringBuilder()
-        var inQuotes = false
-        var i = 0
-        while (i < line.length) {
-            val ch = line[i]
-            if (inQuotes) {
-                if (ch == '"') {
-                    if (i + 1 < line.length && line[i + 1] == '"') {
-                        sb.append('"')
-                        i++
-                    } else {
-                        inQuotes = false
-                    }
-                } else {
-                    sb.append(ch)
-                }
-            } else {
-                when (ch) {
-                    '"' -> {
-                        if (sb.isEmpty()) {
-                            inQuotes = true
-                        } else {
-                            sb.append(ch)
-                        }
-                    }
-                    ',' -> {
-                        fields.add(sb.toString())
-                        sb.setLength(0)
-                    }
-                    else -> sb.append(ch)
-                }
-            }
-            i++
-        }
-        fields.add(sb.toString())
-        return fields
-    }
 }

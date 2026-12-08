@@ -170,7 +170,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (isFinishing || isDestroyed) return
+                if (isFinishing || isDestroyed || !::webView.isInitialized) return
                 webView.evaluateJavascript(
                     "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })();"
                 ) { result ->
@@ -416,26 +416,21 @@ class MainActivity : AppCompatActivity() {
         fun setStar(id: Long, starred: Boolean): String = dbHelper.setStar(id, starred)
 
         @JavascriptInterface
-        fun bulkAddLines(rawText: String): String = dbHelper.bulkAddLines(rawText)
-
-        @JavascriptInterface
         fun setVoicePreset(preset: String, preview: Boolean, rate: Float) {
             val saved = TtsVoiceHelper.savePreset(this@MainActivity, preset)
             if (!preview) return
             runOnUiThread {
                 pauseBackgroundIfPlaying()
-                if (singleTtsReady) {
-                    singleTts?.let { tts ->
-                        tts.stop()
-                        TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
+                currentReadyTts()?.let { tts ->
+                    tts.stop()
+                    TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
                         tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
-                        tts.speak(
-                            "Hello. Let's practice English words together.",
-                            TextToSpeech.QUEUE_FLUSH,
-                            null,
-                            "voice_preview"
-                        )
-                    }
+                    tts.speak(
+                        "Hello. Let's practice English words together.",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "voice_preview"
+                    )
                 }
             }
         }
@@ -453,20 +448,18 @@ class MainActivity : AppCompatActivity() {
         fun previewVoiceByName(voiceName: String, rate: Float) {
             runOnUiThread {
                 pauseBackgroundIfPlaying()
-                if (singleTtsReady) {
-                    singleTts?.let { tts ->
-                        tts.stop()
-                        if (TtsVoiceHelper.applySpecificVoiceByName(tts, voiceName)) {
-                            tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
-                            tts.speak(
-                                "Hello. Let's practice English words together.",
-                                TextToSpeech.QUEUE_FLUSH,
-                                null,
-                                "voice_picker_preview"
-                            )
-                        } else {
-                            toast("선택한 음성을 재생할 수 없습니다.")
-                        }
+                currentReadyTts()?.let { tts ->
+                    tts.stop()
+                    if (TtsVoiceHelper.applySpecificVoiceByName(tts, voiceName)) {
+                        tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
+                        tts.speak(
+                            "Hello. Let's practice English words together.",
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "voice_picker_preview"
+                        )
+                    } else {
+                        toast("선택한 음성을 재생할 수 없습니다.")
                     }
                 }
             }
@@ -485,18 +478,16 @@ class MainActivity : AppCompatActivity() {
                 val saved = TtsVoiceHelper.savePreset(this@MainActivity, slot)
                 runOnUiThread {
                     pauseBackgroundIfPlaying()
-                    if (singleTtsReady) {
-                        singleTts?.let { tts ->
-                            tts.stop()
-                            TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
-                            tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
-                            tts.speak(
-                                "Hello. Let's practice English words together.",
-                                TextToSpeech.QUEUE_FLUSH,
-                                null,
-                                "voice_preview"
-                            )
-                        }
+                    currentReadyTts()?.let { tts ->
+                        tts.stop()
+                        TtsVoiceHelper.applyEnglishVoice(this@MainActivity, tts, saved)
+                        tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
+                        tts.speak(
+                            "Hello. Let's practice English words together.",
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "voice_preview"
+                        )
                     }
                 }
             }
@@ -593,17 +584,16 @@ class MainActivity : AppCompatActivity() {
                 pauseBackgroundIfPlaying()
                 val cleaned = cleanEnglish(text)
                 if (cleaned.isEmpty()) return@runOnUiThread
-                if (singleTtsReady) {
-                    singleTts?.let { tts ->
-                        tts.stop()
-                        TtsVoiceHelper.applyEnglishVoice(
-                            this@MainActivity,
-                            tts,
-                            TtsVoiceHelper.getSavedPreset(this@MainActivity)
-                        )
-                        tts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
-                        tts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "single")
-                    }
+                val readyTts = currentReadyTts()
+                if (readyTts != null) {
+                    readyTts.stop()
+                    TtsVoiceHelper.applyEnglishVoice(
+                        this@MainActivity,
+                        readyTts,
+                        TtsVoiceHelper.getSavedPreset(this@MainActivity)
+                    )
+                    readyTts.setSpeechRate(TtsVoiceHelper.safeRate(rate))
+                    readyTts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "single")
                 } else if (!ttsChecked) {
                     toast("음성 엔진 준비 중입니다. 잠시 후 다시 눌러주세요.")
                 }
