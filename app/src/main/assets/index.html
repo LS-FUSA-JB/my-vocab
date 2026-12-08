@@ -2,8 +2,16 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';">
+<meta name="theme-color" content="#121212">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="모든 단어">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <title>모든 단어</title>
 <style>
   :root {
@@ -35,6 +43,7 @@
     z-index: 25;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
+    padding-top: env(safe-area-inset-top, 0px);
   }
   .top-bar {
     display: flex;
@@ -146,7 +155,7 @@
 
   /* 단어 리스트 (컴팩트 간격, 좌우 100% 활용) */
   .list-container {
-    padding-bottom: 110px;
+    padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
   }
   .empty-state {
     text-align: center;
@@ -362,7 +371,7 @@
   .fab {
     position: fixed;
     right: 18px;
-    bottom: 22px;
+    bottom: calc(22px + env(safe-area-inset-bottom, 0px));
     width: 50px;
     height: 50px;
     border-radius: 50%;
@@ -376,7 +385,7 @@
     z-index: 18;
     transition: bottom 0.2s;
   }
-  .fab.raised { bottom: 84px; }
+  .fab.raised { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
 
   /* 하단 백그라운드 미니 오디오 바 */
   .mini-player {
@@ -384,7 +393,7 @@
     position: fixed;
     left: 10px;
     right: 10px;
-    bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     z-index: 22;
     background: #1e242c;
     border: 1px solid rgba(100,181,246,0.35);
@@ -802,6 +811,48 @@
     cursor: pointer;
     padding: 4px 8px;
   }
+  .voice-picker-actions.single-col {
+    grid-template-columns: 1fr;
+  }
+  /* 웹/아이폰용 토스트 알림 */
+  .web-toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    transform: translate(-50%, 10px);
+    max-width: calc(100vw - 36px);
+    background: rgba(34, 38, 46, 0.96);
+    border: 1px solid rgba(100, 181, 246, 0.35);
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 22px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-align: center;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    z-index: 95;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    word-break: keep-all;
+  }
+  .web-toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  .guide-steps {
+    background: #15171c;
+    border: 1px solid #2b2e37;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    color: #dbe1ec;
+    line-height: 1.65;
+    margin-bottom: 10px;
+    word-break: keep-all;
+  }
+  .guide-steps strong { color: var(--accent); }
   .app-meta {
     margin-top: 12px;
     padding-top: 10px;
@@ -1168,7 +1219,7 @@
       <input type="checkbox" id="loopCheckbox" checked style="width:20px;height:20px;accent-color:#64b5f6;">
     </div>
 
-    <div class="hint-note">
+    <div class="hint-note" id="audioModalHint">
       화면을 꺼도 상단 알림바 제어와 함께 계속 재생됩니다. 현재 선택된 정렬/별표 필터 순서대로 재생합니다.
     </div>
 
@@ -1273,6 +1324,7 @@
     </div>
     <button class="menu-item" id="exportCsvBtn">📤 CSV 파일로 백업 (내보내기)</button>
     <button class="menu-item" id="importCsvBtn">📥 CSV 파일 불러오기 (중복 제외)</button>
+    <button class="menu-item" id="iosInstallGuideBtn" style="display:none;">📲 아이폰 홈 화면에 앱으로 추가</button>
     <div class="modal-footer">
       <button class="btn btn-close" data-close="moreModal">닫기</button>
     </div>
@@ -1317,12 +1369,12 @@
 
     <div class="voice-picker-list" id="deviceVoiceList"></div>
 
-    <div class="voice-picker-actions">
+    <div class="voice-picker-actions" id="voicePickerActions">
       <button type="button" class="chip-action" id="installTtsDataBtn">⬇ 기기에서 음성 더 받기</button>
       <button type="button" class="chip-action" id="openTtsSettingsBtn">⚙ TTS 엔진 설정</button>
     </div>
 
-    <div class="hint-note" style="margin-bottom:8px;">
+    <div class="hint-note" id="voicePickerHint" style="margin-bottom:8px;">
       이미 설치된 오프라인 음성은 다운로드 없이 바로 선택할 수 있습니다. 새 음성을 내려받고 돌아오면 목록에 자동 반영됩니다.
     </div>
 
@@ -1352,6 +1404,20 @@
     <button type="button" class="tts-gate-skip" id="ttsGateSkipBtn">음성 없이 먼저 둘러보기</button>
   </div>
 </div>
+
+<!-- 9. 아이폰/웹 사용 안내 모달 -->
+<div class="modal-backdrop" id="iosGuideModal" style="z-index:62;">
+  <div class="modal-card">
+    <div class="modal-title"><span id="iosGuideTitle">아이폰 안내</span></div>
+    <div class="guide-steps" id="iosGuideBody"></div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" data-close="iosGuideModal">확인</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="webCsvFileInput" accept=".csv,text/csv,text/comma-separated-values,text/plain" style="display:none;">
+<div class="web-toast" id="webToast" role="status" aria-live="polite"></div>
 
 <script>
 const hasAndroid = typeof window.Android !== 'undefined';
@@ -1429,13 +1495,850 @@ function normalizeAlpha(s) {
   return String(s || '').toLowerCase().replace(/^[^a-z0-9]+/, '');
 }
 
+let webToastTimer = null;
 function showToast(msg) {
   if (hasAndroid) {
     Android.showToast(msg);
-  } else {
-    console.log(msg);
+    return;
+  }
+  const el = document.getElementById('webToast');
+  if (!el) return;
+  el.textContent = String(msg || '');
+  el.classList.add('show');
+  clearTimeout(webToastTimer);
+  webToastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+}
+
+// ============== 아이폰 / 웹 PWA 오프라인 어댑터 (IndexedDB · CSV · 4슬롯 TTS · 연속 듣기) ==============
+const WEB_LIMITS = {
+  MAX_CSV_BYTES: 15 * 1024 * 1024,
+  MAX_EN: 500,
+  MAX_KO: 500,
+  MAX_TAG: 100,
+  MAX_MEMO: 2000,
+  MAX_DATE: 32,
+  MAX_CSV_ROWS: 50000
+};
+const WEB_FORMULA_TRIGGERS = new Set(['=', '+', '-', '@', '\t', '\r']);
+const WEB_HEADER_PAIRS = new Set([
+  'en|ko', 'english|korean', 'word|meaning',
+  '영어|뜻', '영어|한국어', '영어|한글', '단어|뜻', '영단어|뜻'
+]);
+
+function webClip(v, maxLen) {
+  return String(v || '').trim().slice(0, maxLen);
+}
+function webTodayStr() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function webUnescapeFormula(field) {
+  const s = String(field || '');
+  return (s.length >= 2 && s[0] === "'" && WEB_FORMULA_TRIGGERS.has(s[1])) ? s.slice(1) : s;
+}
+function webCsvEscape(field) {
+  const s = String(field || '');
+  const trimmedStart = s.trimStart();
+  const safe = (trimmedStart.length > 0 && WEB_FORMULA_TRIGGERS.has(trimmedStart[0])) ? ("'" + s) : s;
+  if (/[",\r\n]/.test(safe)) {
+    return '"' + safe.replace(/"/g, '""') + '"';
+  }
+  return safe;
+}
+function webSortWords(list) {
+  return [...list].sort((a, b) => {
+    const d = (Number(b.sortOrder) || 0) - (Number(a.sortOrder) || 0);
+    return d !== 0 ? d : (Number(b.id) || 0) - (Number(a.id) || 0);
+  });
+}
+
+const webDb = (() => {
+  const DB_NAME = 'MyVocabWebDB';
+  const STORE = 'words';
+  const LS_KEY = 'myvocab_words_fallback_v1';
+  let dbPromise = null;
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+      try {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE)) {
+            db.createObjectStore(STORE, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  }
+
+  function lsRead() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function lsWrite(list) {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
+  async function loadAll() {
+    const db = await openDb();
+    if (!db) return webSortWords(lsRead());
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => resolve(webSortWords(req.result || []));
+        req.onerror = () => resolve(webSortWords(lsRead()));
+      } catch (e) {
+        resolve(webSortWords(lsRead()));
+      }
+    });
+  }
+
+  async function putOne(word) {
+    const db = await openDb();
+    if (!db) {
+      const list = lsRead().filter(w => w.id !== word.id);
+      list.push(word);
+      lsWrite(list);
+      return;
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(word);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) {
+        resolve();
+      }
+    });
+  }
+
+  async function putMany(words) {
+    if (!words.length) return;
+    const db = await openDb();
+    if (!db) {
+      const map = new Map(lsRead().map(w => [w.id, w]));
+      words.forEach(w => map.set(w.id, w));
+      lsWrite(Array.from(map.values()));
+      return;
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        const st = tx.objectStore(STORE);
+        words.forEach(w => st.put(w));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) {
+        resolve();
+      }
+    });
+  }
+
+  async function removeOne(id) {
+    const db = await openDb();
+    if (!db) {
+      lsWrite(lsRead().filter(w => w.id !== id));
+      return;
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) {
+        resolve();
+      }
+    });
+  }
+
+  function nextIdAndOrder() {
+    let maxId = 0;
+    let maxOrder = 0;
+    for (let i = 0; i < rawWords.length; i++) {
+      const id = Number(rawWords[i].id) || 0;
+      const ord = Number(rawWords[i].sortOrder) || 0;
+      if (id > maxId) maxId = id;
+      if (ord > maxOrder) maxOrder = ord;
+    }
+    return { nextId: Math.max(maxId + 1, Date.now()), nextOrder: maxOrder + 1 };
+  }
+
+  return { loadAll, putOne, putMany, removeOne, nextIdAndOrder };
+})();
+
+function webDecodeBytes(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xFF && bytes[1] === 0xFE) {
+      return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+    }
+    if (bytes[0] === 0xFE && bytes[1] === 0xFF) {
+      return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+    }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (e) {
+    try {
+      return new TextDecoder('euc-kr').decode(bytes);
+    } catch (e2) {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
   }
 }
+
+function webParseCsvText(text) {
+  const clean = text.startsWith('\uFEFF') ? text.slice(1) : text;
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < clean.length && clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      if (field.length === 0) inQuotes = true;
+      else field += ch;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && i + 1 < clean.length && clean[i + 1] === '\n') i++;
+      row.push(field);
+      field = '';
+      if (row.some(c => c.trim().length > 0)) rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    if (row.some(c => c.trim().length > 0)) rows.push(row);
+  }
+  return rows;
+}
+
+async function webExportCsv() {
+  const ordered = webSortWords(rawWords);
+  if (ordered.length === 0) {
+    showToast('백업할 단어가 없습니다.');
+    return;
+  }
+  const lines = [];
+  for (let i = 0; i < ordered.length; i++) {
+    const w = ordered[i];
+    const starred = w.starred ? '1' : '';
+    const tag = w.tag || '';
+    const memo = w.memo || '';
+    const createdAt = w.createdAt || '';
+    if (!starred && !tag && !memo && !createdAt) {
+      lines.push(`${webCsvEscape(w.en)},${webCsvEscape(w.ko)}\r\n`);
+    } else {
+      lines.push(`${webCsvEscape(w.en)},${webCsvEscape(w.ko)},${webCsvEscape(starred)},${webCsvEscape(tag)},${webCsvEscape(memo)},${webCsvEscape(createdAt)}\r\n`);
+    }
+  }
+  const blob = new Blob(['\uFEFF', ...lines], { type: 'text/csv;charset=utf-8' });
+  const stamp = webTodayStr().replace(/-/g, '');
+  const filename = `모든단어_백업_${stamp}.csv`;
+
+  // iOS Safari / Standalone PWA: prefer native Share Sheet (파일에 저장 / AirDrop / 카톡)
+  const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIosDevice && typeof File === 'function' && navigator.share && navigator.canShare) {
+    try {
+      const csvFile = new File([blob], filename, { type: 'text/csv;charset=utf-8' });
+      if (navigator.canShare({ files: [csvFile] })) {
+        await navigator.share({ files: [csvFile], title: filename });
+        showToast(`CSV 백업 완료 (${ordered.length}개 단어)`);
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try { document.body.removeChild(a); } catch (e) {}
+    URL.revokeObjectURL(url);
+  }, 60000);
+  showToast(`CSV 백업 완료 (${ordered.length}개 단어)`);
+}
+
+let webImporting = false;
+async function webImportCsvFile(file) {
+  if (!file || webImporting) return;
+  if (file.size > WEB_LIMITS.MAX_CSV_BYTES) {
+    showToast('파일 크기가 너무 큽니다 (최대 15MB).');
+    return;
+  }
+  webImporting = true;
+  try {
+    const buf = await file.arrayBuffer();
+    const text = webDecodeBytes(buf);
+    const rows = webParseCsvText(text);
+    const existingSet = new Set(rawWords.map(w => String(w.en || '').trim().toLowerCase()));
+
+    let added = 0;
+    let skipped = 0;
+    const valid = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (valid.length >= WEB_LIMITS.MAX_CSV_ROWS) break;
+      const r = rows[i];
+      if (r.length < 2) continue;
+      const en = webClip(webUnescapeFormula(r[0].trim()), WEB_LIMITS.MAX_EN);
+      const ko = webClip(webUnescapeFormula(r[1].trim()), WEB_LIMITS.MAX_KO);
+      if (!en || !ko) continue;
+      if (i === 0 && WEB_HEADER_PAIRS.has(`${en.toLowerCase()}|${ko.toLowerCase()}`)) continue;
+      const key = en.toLowerCase();
+      if (existingSet.has(key)) {
+        skipped++;
+      } else {
+        existingSet.add(key);
+        valid.push({
+          en,
+          ko,
+          starred: r.length > 2 && (r[2].trim() === '1' || r[2].trim() === '★'),
+          tag: r.length > 3 ? webClip(webUnescapeFormula(r[3].trim()), WEB_LIMITS.MAX_TAG) : '',
+          memo: r.length > 4 ? webClip(webUnescapeFormula(r[4].trim()), WEB_LIMITS.MAX_MEMO) : '',
+          createdAt: r.length > 5 ? webClip(webUnescapeFormula(r[5].trim()), WEB_LIMITS.MAX_DATE) : ''
+        });
+        added++;
+      }
+    }
+
+    if (valid.length > 0) {
+      const { nextId, nextOrder } = webDb.nextIdAndOrder();
+      const baseOrder = nextOrder - 1;
+      const toSave = valid.map((item, idx) => ({
+        id: nextId + idx,
+        en: item.en,
+        ko: item.ko,
+        starred: item.starred,
+        tag: item.tag,
+        memo: item.memo,
+        sortOrder: baseOrder + (valid.length - idx),
+        createdAt: item.createdAt
+      }));
+      await webDb.putMany(toSave);
+      rawWords = webSortWords([...toSave, ...rawWords]);
+      renderTagBar();
+      applyFilterSortAndRender();
+    }
+    showToast(`불러오기 완료: 추가 ${added}개, 중복 제외 ${skipped}개`);
+  } catch (e) {
+    showToast('CSV 불러오기 중 오류가 발생했습니다. 파일 형식을 확인해 주세요.');
+  } finally {
+    webImporting = false;
+  }
+}
+
+const webTts = (() => {
+  const CUSTOM_KEY = 'myvocab_web_custom_voices_v1';
+  const NOVELTY = ['boing', 'bubbles', 'cellos', 'bells', 'trinoids', 'whisper', 'zarvox', 'bahh', 'albert', 'bad news', 'good news', 'hysterical', 'jester', 'organ', 'superstar', 'wobble', 'deranged', 'ralph', 'junior', 'princess', 'kathy', 'grandma', 'grandpa', 'eddy', 'flo', 'reed', 'rocko', 'sandy', 'shelley', 'fred', 'eloquence'];
+  const FEMALE_HINTS = ['female', 'samantha', 'nicky', 'allison', 'ava', 'susan', 'zoe', 'joelle', 'victoria', 'vicki', 'agnes', 'kate', 'martha', 'serena', 'stephanie', 'karen', 'matilda', 'catherine', 'moira', 'tessa', 'zira', 'aria', 'jenny', 'hazel', 'fiona', 'veena', 'siri voice 4', 'siri voice 1'];
+  const MALE_HINTS = ['aaron', 'alex', 'evan', 'nathan', 'tom', 'daniel', 'arthur', 'gordon', 'lee', 'rishi', 'david', 'mark', 'guy', 'george', 'oliver', 'siri voice 2', 'siri voice 3'];
+  const PREFERRED_ORDER = ['samantha', 'ava', 'nicky', 'allison', 'zoe', 'aaron', 'evan', 'nathan', 'alex', 'aria', 'jenny', 'guy', 'daniel', 'karen'];
+  const COUNTRY_PRIORITY = { US: 0, GB: 1, UK: 1, AU: 2, CA: 3, IN: 4, IE: 5, NZ: 6 };
+  const COUNTRY_KO = { US: '미국', GB: '영국', UK: '영국', AU: '호주', CA: '캐나다', IN: '인도', IE: '아일랜드', NZ: '뉴질랜드', ZA: '남아공', SG: '싱가포르', PH: '필리핀', NG: '나이지리아' };
+
+  let voicesLoadedOnce = false;
+  let activeUtterance = null;
+
+  function loadCustom() {
+    const fallback = { voice_3: { name: '', label: '' }, voice_4: { name: '', label: '' } };
+    const saved = loadJson(CUSTOM_KEY, fallback);
+    return {
+      voice_3: Object.assign({ name: '', label: '' }, saved.voice_3 || {}),
+      voice_4: Object.assign({ name: '', label: '' }, saved.voice_4 || {})
+    };
+  }
+  function saveCustom(obj) {
+    saveJson(CUSTOM_KEY, obj);
+  }
+  function voiceId(v) {
+    return (v && (v.voiceURI || v.name)) || '';
+  }
+  function parseLocale(lang) {
+    const parts = String(lang || '').replace(/_/g, '-').split('-');
+    const l = (parts[0] || '').toLowerCase();
+    const c = (parts[1] || '').toUpperCase();
+    return { lang: l, country: c, tag: c ? `${l}-${c}` : l };
+  }
+  function isNovelty(v) {
+    const n = String(v.name || '').toLowerCase();
+    return NOVELTY.some(k => n.includes(k));
+  }
+  function isLikelyMale(v) {
+    const n = String(v.name || '').toLowerCase();
+    if (n.includes('female')) return false;
+    if (/\bmale\b/.test(n)) return true;
+    return MALE_HINTS.some(k => n.includes(k));
+  }
+  function isLikelyFemale(v) {
+    if (isLikelyMale(v)) return false;
+    const n = String(v.name || '').toLowerCase();
+    return FEMALE_HINTS.some(k => n.includes(k));
+  }
+  function getAllEnglishVoices() {
+    if (!('speechSynthesis' in window)) return [];
+    let all = [];
+    try { all = window.speechSynthesis.getVoices() || []; } catch (e) { all = []; }
+    if (all.length > 0) voicesLoadedOnce = true;
+    const enAll = all.filter(v => parseLocale(v.lang).lang === 'en');
+    const localOnly = enAll.filter(v => v.localService !== false);
+    const basePool = localOnly.length > 0 ? localOnly : enAll;
+    const naturalOnly = basePool.filter(v => !isNovelty(v));
+    const pool = naturalOnly.length > 0 ? naturalOnly : basePool;
+    const prefRank = (v) => {
+      const n = String(v.name || '').toLowerCase();
+      const idx = PREFERRED_ORDER.findIndex(k => n.includes(k));
+      return idx >= 0 ? idx : 99;
+    };
+    return pool.sort((a, b) => {
+      const ca = parseLocale(a.lang).country;
+      const cb = parseLocale(b.lang).country;
+      const pa = COUNTRY_PRIORITY[ca] !== undefined ? COUNTRY_PRIORITY[ca] : 50;
+      const pb = COUNTRY_PRIORITY[cb] !== undefined ? COUNTRY_PRIORITY[cb] : 50;
+      if (pa !== pb) return pa - pb;
+      const ra = prefRank(a);
+      const rb = prefRank(b);
+      if (ra !== rb) return ra - rb;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+  }
+  function shortVoiceName(v) {
+    return String(v.name || '').replace(/\s*\([^)]*\)\s*/g, '').replace(/^Google\s+/i, '').trim().slice(0, 22);
+  }
+  function buildLabel(v) {
+    const loc = parseLocale(v.lang);
+    const region = COUNTRY_KO[loc.country] || loc.country || '영어';
+    const gender = isLikelyMale(v) ? '남성' : (isLikelyFemale(v) ? '여성' : '');
+    const sname = shortVoiceName(v);
+    const base = gender ? `${region} · ${gender}` : `${region} 영어`;
+    return sname ? `${base} (${sname})` : base;
+  }
+  function buildCatalog() {
+    const supported = 'speechSynthesis' in window;
+    const voices = getAllEnglishVoices();
+    const idSet = new Set(voices.map(voiceId));
+    const custom = loadCustom();
+    const usVoices = voices.filter(v => parseLocale(v.lang).country === 'US');
+    const catalogVoices = voices.map(v => {
+      const loc = parseLocale(v.lang);
+      return {
+        name: voiceId(v),
+        label: buildLabel(v),
+        region: COUNTRY_KO[loc.country] || loc.country || '영어',
+        gender: isLikelyMale(v) ? '남성' : (isLikelyFemale(v) ? '여성' : ''),
+        locale: loc.tag || 'en',
+        quality: v.localService === false ? 100 : 300
+      };
+    });
+    const checked = !supported || voicesLoadedOnce || voices.length > 0;
+    return {
+      activePreset: state.voicePreset || 'voice_1',
+      ttsReady: supported,
+      ttsChecked: checked,
+      usTtsAvailable: supported && (voices.length === 0 || usVoices.length > 0),
+      englishTtsAvailable: supported,
+      slots: {
+        voice_3: {
+          name: custom.voice_3.name,
+          label: custom.voice_3.label,
+          available: !!(custom.voice_3.name && (!checked || idSet.has(custom.voice_3.name)))
+        },
+        voice_4: {
+          name: custom.voice_4.name,
+          label: custom.voice_4.label,
+          available: !!(custom.voice_4.name && (!checked || idSet.has(custom.voice_4.name)))
+        }
+      },
+      voices: catalogVoices
+    };
+  }
+  function resolveEnglishVoice(preset) {
+    const voices = getAllEnglishVoices();
+    const custom = loadCustom();
+    if (preset === 'voice_3' || preset === 'voice_4') {
+      const savedId = custom[preset] && custom[preset].name;
+      if (savedId) {
+        const hit = voices.find(v => voiceId(v) === savedId);
+        if (hit) return { voice: hit, lang: hit.lang || 'en-US', pitch: 1.0 };
+      }
+      preset = 'voice_1';
+    }
+    const natural = voices.filter(v => !isNovelty(v));
+    const usPool = natural.filter(v => parseLocale(v.lang).country === 'US');
+    const pool = usPool.length > 0 ? usPool : (natural.length > 0 ? natural : voices);
+    const females = pool.filter(isLikelyFemale);
+    const males = pool.filter(isLikelyMale);
+    if (females.length > 0 && males.length > 0) {
+      const target = preset === 'voice_2' ? males[0] : females[0];
+      return { voice: target, lang: target.lang || 'en-US', pitch: 1.0 };
+    }
+    if (males.length > 0) {
+      const other = pool.find(v => !isLikelyMale(v));
+      if (other) {
+        const target = preset === 'voice_2' ? males[0] : other;
+        return { voice: target, lang: target.lang || 'en-US', pitch: 1.0 };
+      }
+      return { voice: males[0], lang: males[0].lang || 'en-US', pitch: preset === 'voice_1' ? 1.18 : 1.0 };
+    }
+    if (females.length > 0) {
+      return { voice: females[0], lang: females[0].lang || 'en-US', pitch: preset === 'voice_2' ? 0.82 : 1.0 };
+    }
+    const base = pool[0] || null;
+    if (preset === 'voice_2' && pool.length >= 2) {
+      return { voice: pool[1], lang: pool[1].lang || 'en-US', pitch: 1.0 };
+    }
+    return { voice: base, lang: (base && base.lang) || 'en-US', pitch: preset === 'voice_2' ? 0.82 : 1.0 };
+  }
+  function resolveKoreanVoice() {
+    if (!('speechSynthesis' in window)) return null;
+    try {
+      const all = window.speechSynthesis.getVoices() || [];
+      const ko = all.filter(v => parseLocale(v.lang).lang === 'ko');
+      return ko.find(v => v.localService !== false) || ko[0] || null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function cleanEn(text) {
+    return String(text || '').replace(/\//g, ', ').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function cleanKo(text) {
+    return String(text || '').replace(/\//g, ', ').replace(/\s+/g, ' ').trim();
+  }
+  function speakEnglish(text, rate, overrideVoiceId, callbacks) {
+    if (!('speechSynthesis' in window)) {
+      if (callbacks && callbacks.onEnd) callbacks.onEnd();
+      return;
+    }
+    const cleaned = cleanEn(text);
+    if (!cleaned) {
+      if (callbacks && callbacks.onEnd) callbacks.onEnd();
+      return;
+    }
+    const synth = window.speechSynthesis;
+    try {
+      if (synth.speaking || synth.pending) synth.cancel();
+      if (synth.paused) synth.resume();
+    } catch (e) {}
+    const u = new SpeechSynthesisUtterance(cleaned);
+    let chosen = null;
+    if (overrideVoiceId) {
+      const target = getAllEnglishVoices().find(v => voiceId(v) === overrideVoiceId);
+      if (target) chosen = { voice: target, lang: target.lang || 'en-US', pitch: 1.0 };
+    }
+    if (!chosen) chosen = resolveEnglishVoice(state.voicePreset);
+    if (chosen.voice) u.voice = chosen.voice;
+    u.lang = chosen.lang || 'en-US';
+    u.rate = Math.max(0.5, Math.min(1.8, Number(rate) || 0.9));
+    u.pitch = chosen.pitch || 1.0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (activeUtterance === u) activeUtterance = null;
+      if (callbacks && callbacks.onEnd) callbacks.onEnd();
+    };
+    u.onend = finish;
+    u.onerror = finish;
+    activeUtterance = u;
+    try {
+      synth.speak(u);
+    } catch (e) {
+      finish();
+    }
+  }
+  function speakKorean(text, callbacks) {
+    if (!('speechSynthesis' in window)) {
+      if (callbacks && callbacks.onEnd) callbacks.onEnd();
+      return;
+    }
+    const cleaned = cleanKo(text);
+    if (!cleaned) {
+      if (callbacks && callbacks.onEnd) callbacks.onEnd();
+      return;
+    }
+    const synth = window.speechSynthesis;
+    try {
+      if (synth.speaking || synth.pending) synth.cancel();
+      if (synth.paused) synth.resume();
+    } catch (e) {}
+    const u = new SpeechSynthesisUtterance(cleaned);
+    const koVoice = resolveKoreanVoice();
+    if (koVoice) u.voice = koVoice;
+    u.lang = 'ko-KR';
+    u.rate = 1.0;
+    u.pitch = 1.0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (activeUtterance === u) activeUtterance = null;
+      if (callbacks && callbacks.onEnd) callbacks.onEnd();
+    };
+    u.onend = finish;
+    u.onerror = finish;
+    activeUtterance = u;
+    try {
+      synth.speak(u);
+    } catch (e) {
+      finish();
+    }
+  }
+  function assignCustom(slot, name, label) {
+    if (slot !== 'voice_3' && slot !== 'voice_4') return false;
+    const custom = loadCustom();
+    custom[slot] = { name: String(name || '').slice(0, 200), label: String(label || '기기 음성').slice(0, 60) };
+    saveCustom(custom);
+    return true;
+  }
+  function clearCustom(slot) {
+    if (slot !== 'voice_3' && slot !== 'voice_4') return false;
+    const custom = loadCustom();
+    custom[slot] = { name: '', label: '' };
+    saveCustom(custom);
+    if (state.voicePreset === slot) {
+      state.voicePreset = 'voice_1';
+      try { localStorage.setItem('voice_preset_v2', 'voice_1'); } catch (e) {}
+    }
+    return true;
+  }
+  function markChecked() {
+    voicesLoadedOnce = true;
+  }
+
+  return {
+    buildCatalog, speakEnglish, speakKorean, assignCustom, clearCustom, cleanEn, cleanKo, markChecked
+  };
+})();
+
+const webPlayer = (() => {
+  let playlist = [];
+  let index = 0;
+  let playing = false;
+  let paused = false;
+  let token = 0;
+  let stepTimer = null;
+  let watchdogTimer = null;
+  let wakeLock = null;
+  let cfg = { mode: 'en_only', rate: 0.9, repeat: 1, shadowDelay: 2500, loop: true };
+  let steps = [];
+
+  async function acquireWakeLock() {
+    try {
+      if (!wakeLock && navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } catch (e) {}
+  }
+  function releaseWakeLock() {
+    try {
+      if (wakeLock) { wakeLock.release(); wakeLock = null; }
+    } catch (e) { wakeLock = null; }
+  }
+  function clearTimers() {
+    if (stepTimer) { clearTimeout(stepTimer); stepTimer = null; }
+    if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
+  }
+  function emitState() {
+    const item = playlist[index] || null;
+    window.onPlaybackState({
+      playing,
+      paused,
+      currentId: (playing && item) ? item.id : -1,
+      currentEn: (playing && item) ? item.en : '',
+      currentKo: (playing && item) ? item.ko : '',
+      index: playing ? index : 0,
+      total: playlist.length,
+      mode: cfg.mode
+    });
+  }
+  function stop() {
+    playing = false;
+    paused = false;
+    token++;
+    clearTimers();
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+    releaseWakeLock();
+    emitState();
+  }
+  function pauseOnly() {
+    if (!playing || paused) return;
+    paused = true;
+    token++;
+    clearTimers();
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+    releaseWakeLock();
+    emitState();
+  }
+  function togglePause() {
+    if (!playing || playlist.length === 0) return;
+    if (paused) {
+      paused = false;
+      acquireWakeLock();
+      emitState();
+      playCurrent();
+    } else {
+      pauseOnly();
+    }
+  }
+  function next() {
+    if (!playing || playlist.length === 0) return;
+    index = (index + 1) % playlist.length;
+    paused = false;
+    acquireWakeLock();
+    emitState();
+    playCurrent();
+  }
+  function prev() {
+    if (!playing || playlist.length === 0) return;
+    index = index - 1 < 0 ? playlist.length - 1 : index - 1;
+    paused = false;
+    acquireWakeLock();
+    emitState();
+    playCurrent();
+  }
+  function advance(myToken) {
+    if (myToken !== token || !playing || paused) return;
+    if (index + 1 < playlist.length) {
+      index++;
+      playCurrent();
+    } else if (cfg.loop && playlist.length > 0) {
+      index = 0;
+      playCurrent();
+    } else {
+      stop();
+    }
+  }
+  function runStep(myToken, stepIdx) {
+    if (myToken !== token || !playing || paused) return;
+    if (stepIdx >= steps.length) {
+      advance(myToken);
+      return;
+    }
+    const step = steps[stepIdx];
+    const onDone = () => {
+      if (myToken !== token || !playing || paused) return;
+      clearTimers();
+      const delay = Math.max(0, Number(step.delay) || 0);
+      stepTimer = setTimeout(() => runStep(myToken, stepIdx + 1), delay);
+    };
+    // Watchdog in case mobile browser drops onend callback
+    const estMs = Math.max(4500, Math.min(18000, step.text.length * 160 + 3500));
+    clearTimers();
+    watchdogTimer = setTimeout(onDone, estMs);
+
+    if (step.lang === 'en') {
+      webTts.speakEnglish(step.text, cfg.rate, null, { onEnd: onDone });
+    } else {
+      webTts.speakKorean(step.text, { onEnd: onDone });
+    }
+  }
+  function playCurrent() {
+    if (!playing || paused || playlist.length === 0) return;
+    token++;
+    const myToken = token;
+    clearTimers();
+    const item = playlist[index];
+    const cleanEn = webTts.cleanEn(item.en);
+    const cleanKo = webTts.cleanKo(item.ko);
+    steps = [];
+    const rep = Math.max(1, Math.min(5, Number(cfg.repeat) || 1));
+    if (cfg.mode === 'en_ko') {
+      if (cleanEn) {
+        for (let r = 1; r <= rep; r++) steps.push({ text: cleanEn, lang: 'en', delay: r < rep ? 600 : 550 });
+      }
+      if (cleanKo) steps.push({ text: cleanKo, lang: 'ko', delay: 1000 });
+    } else if (cfg.mode === 'ko_en_shadow') {
+      if (cleanKo) steps.push({ text: cleanKo, lang: 'ko', delay: Number(cfg.shadowDelay) || 0 });
+      if (cleanEn) {
+        for (let r = 1; r <= rep; r++) steps.push({ text: cleanEn, lang: 'en', delay: r < rep ? 650 : 1000 });
+      }
+    } else {
+      if (cleanEn) {
+        for (let r = 1; r <= rep; r++) steps.push({ text: cleanEn, lang: 'en', delay: r < rep ? 600 : 950 });
+      }
+    }
+    emitState();
+    if (steps.length === 0) {
+      stepTimer = setTimeout(() => advance(myToken), 500);
+    } else {
+      runStep(myToken, 0);
+    }
+  }
+  function start(items, startPos, options) {
+    if (!('speechSynthesis' in window)) {
+      showToast('이 브라우저에서는 음성 재생을 지원하지 않습니다.');
+      return;
+    }
+    if (!items || items.length === 0) return;
+    playlist = items;
+    index = Math.max(0, Math.min(items.length - 1, startPos || 0));
+    cfg = Object.assign({}, cfg, options || {});
+    playing = true;
+    paused = false;
+    acquireWakeLock();
+    playCurrent();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && playing && !paused) {
+      acquireWakeLock();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    if (playing) stop();
+    else if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+  });
+  return { start, togglePause, pauseOnly, next, prev, stop, isPlaying: () => playing };
+})();
 
 let lastNoTtsToastAt = 0;
 
@@ -1454,13 +2357,19 @@ function speakSingle(text, opts) {
       return;
     }
     Android.speakSingle(text, audioCfg.rate);
-  } else if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/\//g, ', ').replace(/[()]/g, ' '));
-    u.lang = 'en-US';
-    u.rate = audioCfg.rate;
-    u.pitch = state.voicePreset === 'voice_2' ? 0.82 : 1.0;
-    window.speechSynthesis.speak(u);
+  } else {
+    if (!('speechSynthesis' in window)) {
+      if (!silentNoTts) {
+        const now = Date.now();
+        if (now - lastNoTtsToastAt > 3000) {
+          lastNoTtsToastAt = now;
+          showToast('이 브라우저에서는 음성 재생을 지원하지 않습니다.');
+        }
+      }
+      return;
+    }
+    webPlayer.pauseOnly();
+    webTts.speakEnglish(text, audioCfg.rate);
   }
 }
 
@@ -1471,9 +2380,26 @@ function loadWordsFromNative() {
     } catch (e) {
       rawWords = [];
     }
+    renderTagBar();
+    applyFilterSortAndRender();
+    return;
   }
-  renderTagBar();
-  applyFilterSortAndRender();
+  webDb.loadAll().then((list) => {
+    const loaded = list || [];
+    if (rawWords.length > 0) {
+      const merged = new Map(loaded.map(w => [w.id, w]));
+      rawWords.forEach(w => merged.set(w.id, w));
+      rawWords = webSortWords(Array.from(merged.values()));
+    } else {
+      rawWords = loaded;
+    }
+    renderTagBar();
+    applyFilterSortAndRender();
+    const savedY = Number(safeGetItem('last_scroll_y', '0')) || 0;
+    if (savedY > 0) {
+      setTimeout(() => window.scrollTo(0, savedY), 60);
+    }
+  });
 }
 
 window.reloadFromNative = function() {
@@ -1731,7 +2657,7 @@ window.addEventListener('scroll', () => {
 // 리스트 이벤트 위임
 listEl.addEventListener('click', (e) => {
   if (e.target.closest('#emptyImportBtn')) {
-    if (hasAndroid) Android.importCsv();
+    triggerCsvImport();
     return;
   }
   if (e.target.closest('#emptyAddBtn')) {
@@ -1772,7 +2698,11 @@ listEl.addEventListener('click', (e) => {
   if (action === 'star') {
     const nextStar = !word.starred;
     word.starred = nextStar;
-    if (hasAndroid) Android.setStar(word.id, nextStar);
+    if (hasAndroid) {
+      Android.setStar(word.id, nextStar);
+    } else {
+      webDb.putOne(word);
+    }
     if (state.starOnly && !nextStar) {
       applyFilterSortAndRender();
     } else {
@@ -1906,7 +2836,7 @@ function startBackgroundPlay(startPos) {
       audioCfg.loop
     );
   } else {
-    showToast('안드로이드 앱에서 백그라운드 재생이 동작합니다.');
+    webPlayer.start(payload, safeStart, audioCfg);
   }
   closeModal('audioModal');
 }
@@ -1943,10 +2873,10 @@ document.getElementById('mpInfo').addEventListener('click', () => {
   syncAudioModalUI();
   openModal('audioModal');
 });
-document.getElementById('mpPrev').addEventListener('click', () => hasAndroid && Android.prevWord());
-document.getElementById('mpToggle').addEventListener('click', () => hasAndroid && Android.togglePausePlay());
-document.getElementById('mpNext').addEventListener('click', () => hasAndroid && Android.nextWord());
-document.getElementById('mpStop').addEventListener('click', () => hasAndroid && Android.stopContinuousPlay());
+document.getElementById('mpPrev').addEventListener('click', () => hasAndroid ? Android.prevWord() : webPlayer.prev());
+document.getElementById('mpToggle').addEventListener('click', () => hasAndroid ? Android.togglePausePlay() : webPlayer.togglePause());
+document.getElementById('mpNext').addEventListener('click', () => hasAndroid ? Android.nextWord() : webPlayer.next());
+document.getElementById('mpStop').addEventListener('click', () => hasAndroid ? Android.stopContinuousPlay() : webPlayer.stop());
 
 window.onPlaybackState = function(st) {
   if (!st) return;
@@ -2181,7 +3111,7 @@ document.getElementById('naverDictBtn').addEventListener('click', () => {
   if (!q) return;
   const url = `https://en.dict.naver.com/#/search?query=${q}`;
   if (hasAndroid) Android.openExternalUrl(url);
-  else window.open(url, '_blank');
+  else window.open(url, '_blank', 'noopener,noreferrer');
 });
 
 document.getElementById('youglishBtn').addEventListener('click', () => {
@@ -2189,7 +3119,7 @@ document.getElementById('youglishBtn').addEventListener('click', () => {
   if (!q) return;
   const url = `https://youglish.com/pronounce/${q}/english/us`;
   if (hasAndroid) Android.openExternalUrl(url);
-  else window.open(url, '_blank');
+  else window.open(url, '_blank', 'noopener,noreferrer');
 });
 
 function handleSave(keepOpen) {
@@ -2218,11 +3148,30 @@ function handleSave(keepOpen) {
       return;
     }
   } else {
+    const cleanEn = webClip(en, WEB_LIMITS.MAX_EN);
+    const cleanKo = webClip(ko, WEB_LIMITS.MAX_KO);
+    const cleanTag = webClip(tag, WEB_LIMITS.MAX_TAG);
+    const cleanMemo = webClip(memo, WEB_LIMITS.MAX_MEMO);
     if (state.editingId === null) {
-      rawWords.unshift({ id: Date.now(), en, ko, starred: false, tag, memo });
+      const { nextId, nextOrder } = webDb.nextIdAndOrder();
+      const newWord = {
+        id: nextId,
+        en: cleanEn,
+        ko: cleanKo,
+        starred: false,
+        tag: cleanTag,
+        memo: cleanMemo,
+        sortOrder: nextOrder,
+        createdAt: webTodayStr()
+      };
+      rawWords.unshift(newWord);
+      webDb.putOne(newWord);
     } else {
       const w = rawWords.find(x => x.id === state.editingId);
-      if (w) Object.assign(w, { en, ko, tag, memo });
+      if (w) {
+        Object.assign(w, { en: cleanEn, ko: cleanKo, tag: cleanTag, memo: cleanMemo });
+        webDb.putOne(w);
+      }
     }
   }
 
@@ -2268,6 +3217,7 @@ document.getElementById('confirmOkBtn').addEventListener('click', () => {
     }
   } else {
     rawWords = rawWords.filter(w => w.id !== delId);
+    webDb.removeOne(delId);
   }
   if (state.selectedId === delId) state.selectedId = null;
   expandedMemos.delete(delId);
@@ -2453,7 +3403,11 @@ quizChoicesEl.addEventListener('click', (e) => {
     if (!w.starred) {
       w.starred = true;
       quizDirty = true;
-      if (hasAndroid) Android.setStar(w.id, true);
+      if (hasAndroid) {
+        Android.setStar(w.id, true);
+      } else {
+        webDb.putOne(w);
+      }
     }
     quizFeedbackEl.textContent = '오답 · ★ 별표에 자동 추가되었습니다';
     quizFeedbackEl.className = 'quiz-feedback miss';
@@ -2621,6 +3575,8 @@ function syncVoiceCatalogFromNative() {
         }
       }
     } catch (e) {}
+  } else if (!hasAndroid) {
+    voiceCatalog = webTts.buildCatalog();
   }
   updateVoicePresetButtonsUI();
   updateTtsGateUI();
@@ -2679,12 +3635,6 @@ function renderVoicePickerModal() {
   const metaEl = document.getElementById('pickerCountMeta');
   const listContainer = document.getElementById('deviceVoiceList');
 
-  if (!hasAndroid) {
-    metaEl.textContent = '안드로이드 앱에서 기기 음성을 불러옵니다.';
-    listContainer.innerHTML = '<div style="padding:20px; text-align:center; color:#8f96a3; font-size:13px;">스마트폰에 설치된 오프라인 영어 음성이 여기에 표시됩니다.</div>';
-    return;
-  }
-
   if (!voiceCatalog.ttsChecked) {
     metaEl.textContent = '기기 음성 엔진 확인 중...';
     listContainer.innerHTML = '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">기기 영어 음성을 불러오는 중입니다.<br>잠시만 기다려 주세요.</div>';
@@ -2699,7 +3649,9 @@ function renderVoicePickerModal() {
 
   metaEl.textContent = `설치된 오프라인 영어 음성 ${voices.length}개 · 눌러서 지정`;
   if (voices.length === 0) {
-    listContainer.innerHTML = '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">표시할 오프라인 영어 음성이 없습니다.<br>아래 [기기에서 음성 더 받기] 또는 [TTS 엔진 설정]에서 영어 음성을 추가해 보세요.</div>';
+    listContainer.innerHTML = hasAndroid
+      ? '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">표시할 오프라인 영어 음성이 없습니다.<br>아래 [기기에서 음성 더 받기] 또는 [TTS 엔진 설정]에서 영어 음성을 추가해 보세요.</div>'
+      : '<div style="padding:22px 14px; text-align:center; color:#9aa0a6; font-size:13px; line-height:1.5;">표시할 기기 영어 음성이 없습니다.<br>상단 [새로고침]을 누르거나 아래 아이폰 음성 추가 안내를 확인해 주세요.</div>';
     return;
   }
 
@@ -2776,6 +3728,9 @@ document.getElementById('pickerClearSlotBtn').addEventListener('click', () => {
         try { localStorage.setItem('voice_preset_v2', state.voicePreset); } catch (e) {}
       }
     } catch (e) {}
+  } else {
+    webTts.clearCustom(pickerTargetSlot);
+    voiceCatalog = webTts.buildCatalog();
   }
   updateVoicePresetButtonsUI();
   renderVoicePickerModal();
@@ -2788,8 +3743,12 @@ document.getElementById('deviceVoiceList').addEventListener('click', (e) => {
   if (prevBtn) {
     e.stopPropagation();
     const v = voices[Number(prevBtn.dataset.previewIdx)];
-    if (v && hasAndroid && typeof Android.previewVoiceByName === 'function') {
+    if (!v) return;
+    if (hasAndroid && typeof Android.previewVoiceByName === 'function') {
       Android.previewVoiceByName(v.name, audioCfg.rate);
+    } else {
+      webPlayer.pauseOnly();
+      webTts.speakEnglish("Hello. Let's practice English words together.", audioCfg.rate, v.name);
     }
     return;
   }
@@ -2798,7 +3757,7 @@ document.getElementById('deviceVoiceList').addEventListener('click', (e) => {
   const v = voices[Number(row.dataset.voiceIdx)];
   if (!v) return;
 
-  let savedOk = !hasAndroid;
+  let savedOk = false;
   if (hasAndroid && typeof Android.assignCustomVoice === 'function') {
     try {
       const updated = JSON.parse(
@@ -2814,6 +3773,15 @@ document.getElementById('deviceVoiceList').addEventListener('click', (e) => {
       }
     } catch (e) {
       savedOk = false;
+    }
+  } else {
+    savedOk = webTts.assignCustom(pickerTargetSlot, v.name, v.label);
+    if (savedOk) {
+      state.voicePreset = pickerTargetSlot;
+      try { localStorage.setItem('voice_preset_v2', pickerTargetSlot); } catch (e) {}
+      voiceCatalog = webTts.buildCatalog();
+      webPlayer.pauseOnly();
+      webTts.speakEnglish("Hello. Let's practice English words together.", audioCfg.rate, v.name);
     }
   }
   updateVoicePresetButtonsUI();
@@ -2832,12 +3800,43 @@ document.getElementById('refreshVoicesBtn').addEventListener('click', () => {
     renderVoicePickerModal();
     Android.refreshDeviceVoices();
     showToast('기기 음성 목록을 다시 불러오는 중...');
+  } else {
+    webTts.markChecked();
+    syncVoiceCatalogFromNative();
+    showToast('기기 음성 목록을 새로고침했습니다.');
   }
 });
+
+function openIosGuide(kind) {
+  const titleEl = document.getElementById('iosGuideTitle');
+  const bodyEl = document.getElementById('iosGuideBody');
+  if (!titleEl || !bodyEl) return;
+  if (kind === 'voice') {
+    titleEl.textContent = '📖 아이폰 고품질 영어 음성 추가';
+    bodyEl.innerHTML =
+      '아이폰은 기기 설정에서 원어민급 고급(Enhanced/Premium) 음성을 무료로 추가할 수 있습니다.<br><br>' +
+      '1. 아이폰 <strong>설정</strong> 앱 열기<br>' +
+      '2. <strong>손쉬운 사용</strong> → <strong>말하기 콘텐츠</strong> → <strong>음성</strong><br>' +
+      '3. <strong>영어</strong> → <strong>미국</strong> (또는 영국·호주) 선택<br>' +
+      '4. 원하는 목소리(Samantha, Aaron, Ava, Nicky 등) 다운로드<br>' +
+      '5. 앱으로 돌아와 <strong>🔄 새로고침</strong> 누르기';
+  } else {
+    titleEl.textContent = '📲 아이폰 홈 화면에 앱으로 추가';
+    bodyEl.innerHTML =
+      '홈 화면에 추가해 두면 주소창 없이 일반 앱처럼 실행되며 <strong>오프라인(비행기 모드)</strong>에서도 단어장과 발음이 그대로 동작합니다.<br><br>' +
+      '1. 아이폰 <strong>Safari</strong>에서 이 페이지 열기<br>' +
+      '2. 화면 하단 가운데 <strong>공유 버튼 (□↑)</strong> 누르기<br>' +
+      '3. 아래로 내려 <strong>홈 화면에 추가</strong> 선택<br>' +
+      '4. 우측 상단 <strong>추가</strong>를 누르면 바탕화면에 아이콘 생성 완료!';
+  }
+  openModal('iosGuideModal');
+}
 
 document.getElementById('installTtsDataBtn').addEventListener('click', () => {
   if (hasAndroid && typeof Android.openTtsVoiceInstall === 'function') {
     Android.openTtsVoiceInstall();
+  } else {
+    openIosGuide('voice');
   }
 });
 
@@ -2883,18 +3882,47 @@ document.getElementById('moreOpenBtn').addEventListener('click', () => {
   openModal('moreModal');
 });
 
+const webCsvFileInput = document.getElementById('webCsvFileInput');
+
+function triggerCsvImport() {
+  if (hasAndroid) {
+    Android.importCsv();
+  } else if (webCsvFileInput) {
+    webCsvFileInput.value = '';
+    webCsvFileInput.click();
+  }
+}
+
+if (webCsvFileInput) {
+  webCsvFileInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) webImportCsvFile(file);
+    e.target.value = '';
+  });
+}
+
 document.getElementById('exportCsvBtn').addEventListener('click', () => {
   closeModal('moreModal');
+  if (rawWords.length === 0) {
+    showToast('백업할 단어가 없습니다.');
+    return;
+  }
   if (hasAndroid) Android.exportCsv();
+  else webExportCsv();
 });
 
 document.getElementById('importCsvBtn').addEventListener('click', () => {
   closeModal('moreModal');
-  if (hasAndroid) Android.importCsv();
+  triggerCsvImport();
+});
+
+document.getElementById('iosInstallGuideBtn').addEventListener('click', () => {
+  closeModal('moreModal');
+  openIosGuide('pwa');
 });
 
 // ============== 모달 공통 & 뒤로가기 ==============
-const modalIds = ['searchModal', 'editModal', 'audioModal', 'quizModal', 'moreModal', 'voicePickerModal', 'confirmModal'];
+const modalIds = ['searchModal', 'editModal', 'audioModal', 'quizModal', 'moreModal', 'voicePickerModal', 'confirmModal', 'iosGuideModal'];
 
 function openModal(id) {
   document.getElementById(id).classList.add('open');
@@ -2938,23 +3966,73 @@ window.handleAndroidBack = function() {
   return false;
 };
 
-// 초기화
+// 초기화 (안드로이드 네이티브 / 아이폰·웹 PWA 자동 적응)
 applyViewMode(state.viewMode);
 if (hasAndroid) {
   syncVoiceCatalogFromNative();
-} else {
-  applyVoicePreset(state.voicePreset, false);
-}
-loadWordsFromNative();
-if (hasAndroid) {
+  loadWordsFromNative();
   try {
     const st = JSON.parse(Android.getPlaybackState());
     window.onPlaybackState(st);
   } catch (e) {}
-}
-const savedY = Number(safeGetItem('last_scroll_y', '0')) || 0;
-if (savedY > 0) {
-  setTimeout(() => window.scrollTo(0, savedY), 60);
+  const savedY = Number(safeGetItem('last_scroll_y', '0')) || 0;
+  if (savedY > 0) {
+    setTimeout(() => window.scrollTo(0, savedY), 60);
+  }
+} else {
+  // 아이폰/웹 PWA UI 맞춤 조정
+  const audioHint = document.getElementById('audioModalHint');
+  if (audioHint) {
+    audioHint.textContent = '아이폰/웹에서는 화면이 켜진 상태에서 연속 듣기와 섀도잉이 동작합니다. 현재 선택된 정렬/별표 필터 순서대로 재생합니다.';
+  }
+  const pickerActions = document.getElementById('voicePickerActions');
+  const openTtsSettingsBtn = document.getElementById('openTtsSettingsBtn');
+  const installTtsDataBtn = document.getElementById('installTtsDataBtn');
+  const voicePickerHint = document.getElementById('voicePickerHint');
+  if (openTtsSettingsBtn) openTtsSettingsBtn.style.display = 'none';
+  if (pickerActions) pickerActions.classList.add('single-col');
+  if (installTtsDataBtn) installTtsDataBtn.textContent = '📖 아이폰에서 고품질 음성 추가 방법';
+  if (voicePickerHint) {
+    voicePickerHint.textContent = '기기에 설치된 오프라인 영어 음성을 바로 선택할 수 있습니다. (추가 음성 설치는 아이폰 설정에서 무료 다운로드)';
+  }
+  const isIosWeb = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIosWeb && installTtsDataBtn) {
+    installTtsDataBtn.textContent = '📖 기기에서 영어 음성 추가 방법';
+  }
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const iosInstallBtn = document.getElementById('iosInstallGuideBtn');
+  if (iosInstallBtn && !isStandalone) {
+    iosInstallBtn.textContent = isIosWeb ? '📲 아이폰 홈 화면에 앱으로 추가' : '📲 홈 화면에 앱으로 추가 안내';
+    iosInstallBtn.style.display = 'block';
+  }
+
+  // 웹/아이폰 음성 목록 비동기 로드 동기화
+  syncVoiceCatalogFromNative();
+  if ('speechSynthesis' in window) {
+    const refreshWebVoices = () => {
+      webTts.markChecked();
+      syncVoiceCatalogFromNative();
+    };
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshWebVoices);
+    } else {
+      window.speechSynthesis.onvoiceschanged = refreshWebVoices;
+    }
+    setTimeout(refreshWebVoices, 250);
+    setTimeout(refreshWebVoices, 900);
+  }
+
+  // 오프라인 PWA Service Worker 등록 (HTTPS / localhost 환경에서만 실행)
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const registerSw = () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    };
+    if (document.readyState === 'complete') registerSw();
+    else window.addEventListener('load', registerSw);
+  }
+
+  loadWordsFromNative();
 }
 </script>
 </body>

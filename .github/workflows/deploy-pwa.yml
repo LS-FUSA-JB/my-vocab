@@ -1,0 +1,61 @@
+name: Deploy iPhone & Web PWA (GitHub Pages)
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-pwa:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Assemble PWA Site from Single Source (index.html + pwa/)
+        run: |
+          mkdir -p _site
+          cp app/src/main/assets/index.html _site/index.html
+          cp pwa/manifest.webmanifest _site/manifest.webmanifest
+          cp pwa/sw.js _site/sw.js
+          cp pwa/icon-192.png _site/icon-192.png
+          cp pwa/icon-512.png _site/icon-512.png
+          cp pwa/apple-touch-icon.png _site/apple-touch-icon.png
+          cp docs/privacy-policy.html _site/privacy-policy.html
+          touch _site/.nojekyll
+
+      - name: Upload PWA Artifact (오프라인 웹 백업용)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyVocab-iOS-PWA-Site
+          path: _site/
+          retention-days: 90
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pwa:
+    needs: build-pwa
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

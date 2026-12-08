@@ -1,26 +1,12 @@
 # 모든 단어 (MyVocab) v1.0 · Made by JB
 
-오프라인 지원 개인용 안드로이드 단어장(배포용 릴리즈 구성)입니다.
-최초 설치 시 빈 단어장으로 시작하며, 보유 중인 CSV 파일을 불러와 바로 사용할 수 있습니다.
+하나의 `index.html` 원본으로 **안드로이드 배포용 APK**와 **아이폰·웹 오프라인 PWA(GitHub Pages)**를 동시에 지원하는 단어장 프로젝트입니다.
 
-## 배포 정보
-- **패키지명 (`applicationId`):** `com.jb.myvocab`
-- **버전:** `v1.0` (`versionCode = 1`)
-- **지원 OS:** Android 8.0 (API 26) ~ Android 15 (API 35)
-- **빌드 결과물:** 서명된 `MyVocab_v1.0_release.apk` 및 `MyVocab_v1.0_release.aab` (R8 난독화·리소스 축소 적용)
+## 플랫폼별 지원 구조 (단일 코드베이스)
+- **안드로이드 앱 (`com.jb.myvocab`, v1.0):** Android 8.0~15(API 26~35), SQLite 저장, 미국 영어 TTS 자동 확인 게이트, 기본 `미국 여성`/`미국 남성` + `추가 음성 1·2`, 화면 꺼짐 백그라운드 연속 듣기(알림바 제어), R8 난독화·경량화, 무권한(`INTERNET` 없음)
+- **아이폰 & 웹 PWA (GitHub Pages):** 사파리에서 **홈 화면에 추가** 시 오프라인(비행기 모드) 실행 지원, `IndexedDB` 영구 저장, 아이폰 내장 오프라인 영어 TTS(4슬롯 지원), 화면 켜짐 연속 듣기·섀도잉(Screen Wake Lock), CSV 백업/불러오기(UTF-8/UTF-16/CP949 자동 인식 및 수식 주입 방어)
 
-## 주요 기능
-- **영어 TTS 자동 확인 및 설치 유도:** 실행 시 기기에 영어 TTS가 있으면 바로 동작하며, 없을 경우에만 영어 TTS 다운로드 화면을 먼저 안내하고 설치 후 복귀 시 자동 시작
-- **발음 목소리 4슬롯 선택 (`⋮` 설정):** 기본 `미국 여성` / `미국 남성` + `추가 음성 1·2`(기기에 설치된 오프라인 영어 음성 바로 지정, 미리듣기, 선택형 기기 음성 다운로드·TTS 엔진 설정 바로가기 및 자동 새로고침)
-- **보기 크기 전환 (`⋮` 설정):** 일반 보기(기본) / 크게 보기 지원, 선명한 고대비 흰색 텍스트
-- **객관식 3지선다 퀴즈:** 전체 랜덤 20 / 별표 단어 / 최근 30개, 영→한 및 한→영 지원, 오답 자동 별표(`★`)
-- **오프라인 발음(TTS) & 백그라운드 연속 듣기:** 영어만 / 영→한 / 한→[대기]→영(섀도잉 대기 **없음(0초)** 지원)
-- **연관 검색, 실시간 중복 감지, 연속 입력, CSV 백업/불러오기(UTF-8/UTF-16/CP949 자동 인식 및 수식 주입 방어)**
-
-## GitHub Actions 빌드 방식
-- **직접 배포용 (기본, Secrets 불필요):** 별도 설정 없이 푸시하면 R8 난독화·경량화·비디버그가 적용된 `MyVocab_v1.0_release.apk`가 자동 서명되어 생성됩니다.
-- **스토어 제출용 (선택):** 추후 원스토어·구글 플레이 등록 시 저장소 `Settings → Secrets and variables → Actions`에 아래 4개를 등록하면 개인 키로 서명된 Release APK와 AAB가 동시 생성됩니다.
-  - `SIGNING_KEY_BASE64`
-  - `SIGNING_STORE_PASSWORD`
-  - `SIGNING_KEY_ALIAS`
-  - `SIGNING_KEY_PASSWORD`
+## GitHub Actions 자동 배포 (2개 워크플로우)
+1. **안드로이드 APK 빌드 (`.github/workflows/build.yml`):** 푸시 시 `MyVocab_v1.0_release.apk` 자동 생성(스토어 제출용 Secrets 4개 등록 시 서명 APK·AAB 동시 생성)
+2. **아이폰·웹 PWA 배포 (`.github/workflows/deploy-pwa.yml`):** 푸시 시 단일 원본 `app/src/main/assets/index.html` + `pwa/` 아이콘·매니페스트·Service Worker를 묶어 GitHub Pages에 자동 게시
+   - 최초 1회 GitHub 저장소 **Settings → Pages → Source**를 **`GitHub Actions`**로 설정하면 `https://<아이디>.github.io/<저장소명>/` 주소로 아이폰에서 바로 접속할 수 있습니다.
